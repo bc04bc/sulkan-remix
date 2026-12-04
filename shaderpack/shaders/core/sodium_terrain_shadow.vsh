@@ -42,7 +42,7 @@ void main() {
 	float camDistSq = dot(position, position);
 	// 草/花(1u) > 16格(256.0) 剔除；树叶(2u) > 32格(1024.0) 剔除（砍掉森林阴影 70% 的无效三角形！）
 	if ((cutoffBits == 1u && camDistSq > 256.0) || (cutoffBits == 2u && camDistSq > 1024.0)) {
-		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+		gl_Position = vec4(uintBitsToFloat(0x7FC00000u));
 		return;
 	}
 

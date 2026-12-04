@@ -96,9 +96,12 @@ void main() {
             float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
             c = mix(vec3(luma), c, 1.0 + 0.20 * (1.0 - clamp(chroma, 0.0, 1.0)));
             c = c + 0.12 * c * (1.0 - c) * (2.0 * c - 1.0);
+            luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        } else {
+            luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
         }
     }
-    luminance = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    luminance = clamp(luminance, 0.0, 1.0);
     float grade = COLOR_GRADE >= 0.5 ? (COLOR_GRADE > 0.5 ? 0.65 : 0.5) * overworld : 0.0;
     vec3 tone = mix(vec3(-0.025, 0.005, 0.035), vec3(0.04, 0.012, -0.025) * day,
         smoothstep(0.15, 0.8, luminance));

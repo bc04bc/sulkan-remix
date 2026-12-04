@@ -163,6 +163,20 @@ vec2 sulkanShadowTexel(int cascade) {
 	return 1.0 / vec2(textureSize(SulkanShadowMap3, 0));
 }
 
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
+	vec2 texel = sulkanShadowTexel(cascade);
+	vec2 size = 1.0 / texel;
+	vec2 footprint = uv * size - 0.5;
+	vec2 base = floor(footprint);
+	vec2 blend = footprint - base;
+	vec2 gatherUv = (base + 1.0) * texel;
+	vec4 depths = sulkanShadowGather(cascade, gatherUv);
+	vec4 visible = step(vec4(receiverDepth), depths);
+	float lower = mix(visible.w, visible.z, blend.x);
+	float upper = mix(visible.x, visible.y, blend.x);
+	return mix(lower, upper, blend.y);
+}
+
 float sulkanShadowBilinearVisibility(
 		int cascade,
 		vec2 uv,
@@ -199,16 +213,16 @@ float sulkanShadowPointVisibility(
 	return step(tapCompareDepth, sulkanShadowDepth(cascade, sampleUv));
 }
 
-float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth, vec2 depthGradient) {
+float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 #if SULKAN_SHADOW_FILTER_TIER <= 1
-	return sulkanShadowBilinearVisibility(cascade, uv, uv, compareDepth, depthGradient);
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
 #else
 	vec2 texel = sulkanShadowTexel(cascade);
 	// 2-Tap 旋转泊松盘（Rotated Poisson）：利用 IGN 抖动打散阶梯状阴影锯齿，采样减少一半且边缘更柔和
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
 	vec2 rot = vec2(cos(angle), sin(angle)) * texel * 0.75;
-	float s0 = sulkanShadowBilinearVisibility(cascade, uv + rot, uv, compareDepth, depthGradient);
-	float s1 = sulkanShadowBilinearVisibility(cascade, uv - rot, uv, compareDepth, depthGradient);
+	float s0 = sulkanShadowBilinearVisibilityFlat(cascade, uv + rot, compareDepth);
+	float s1 = sulkanShadowBilinearVisibilityFlat(cascade, uv - rot, compareDepth);
 	return (s0 + s1) * 0.5;
 #endif
 }
@@ -245,17 +259,16 @@ float sulkanCascadeSample(int cascade, vec3 position, vec3 normal, bool grassRec
 	// 足够覆盖 2x2 双线性插值跨度内的斜率高度差，0 矩阵计算即可完全消除条纹！
 	float precisionBias = (0.0035 + texelWorldSize * (0.15 + 0.18 * slope)) / max(CascadeParams[cascade].w, 1.0);
 	float compareDepth = coord.z - precisionBias;
-	vec2 depthGradient = vec2(0.0);
 
 	float visible;
 	if (grassReceiver) {
 		float allowance = clamp(texelWorldSize * (0.65 + 0.7 * slope), 0.015, 0.16);
 		float grassDepth = compareDepth - allowance / max(CascadeParams[cascade].w, 1.0);
-		visible = sulkanShadowBilinearVisibility(cascade, coord.xy, coord.xy, grassDepth, vec2(0.0));
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, grassDepth);
 	} else if (cascade > 0) {
-		visible = sulkanShadowBilinearVisibility(cascade, coord.xy, coord.xy, compareDepth, depthGradient);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, compareDepth);
 	} else {
-		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth, depthGradient);
+		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth);
 	}
 	return visible;
 }
@@ -271,8 +284,11 @@ float sulkanCascadeVisibility(int cascade, vec3 position, vec3 normal) {
 
 float sulkanCastShadowVisibility(vec3 position, vec3 normal, bool grassReceiver) {
 	float cameraDistance = length(position);
-	int current = sulkanSelectCascade(cameraDistance);
 	int last = sulkanLastCascade();
+	int current = last;
+	for (int cascade = 0; cascade < SULKAN_SHADOW_CASCADE_COUNT; ++cascade) {
+		if (sulkanCascadeActive(cascade) && cameraDistance <= CascadeParams[cascade].z) { current = cascade; break; }
+	}
 	if (cameraDistance >= CascadeParams[last].z) return 1.0;
 	float currentVisibility = sulkanCascadeSample(current, position, normal, grassReceiver);
 	// A cascade refreshed on an earlier frame can miss the edge of the current view until the

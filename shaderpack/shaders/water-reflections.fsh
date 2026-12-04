@@ -19,14 +19,25 @@ void main() {
     if(CameraPositionHighAndFogType.w>0.5) return;
     ivec2 depthSize=textureSize(Depth,0);
     // 半分辨率目标（scale: 0.5）：每个片元对应全分辨率 2x2 块，直接映射全分辨率几何与深度
-    ivec2 selected=ivec2(gl_FragCoord.xy)*2;
-    if(selected.x>=depthSize.x || selected.y>=depthSize.y) return;
+    ivec2 base=ivec2(gl_FragCoord.xy)*2;
+    if(base.x>=depthSize.x || base.y>=depthSize.y) return;
 
+    ivec2 selected=base;
     float nearest=texelFetch(Depth,selected,0).r;
     uvec2 data=texelFetch(Surface,selected,0).rg;
-    // 关键 Early-Out：表面不可反光、不匹配或处于手部深度时立即退出，0 射线步进开销！
-    if(!surfaceReflective(data) || !surfaceMatches(data,nearest)
-        || texelFetch(HandDepth,selected,0).r>1e-7) return;
+    bool valid=surfaceReflective(data) && surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    if(!valid) {
+        ivec2 offsets[3]=ivec2[3](ivec2(1,0),ivec2(0,1),ivec2(1,1));
+        for(int i=0;i<3;i++) {
+            ivec2 cand=min(base+offsets[i],depthSize-1);
+            float d=texelFetch(Depth,cand,0).r;
+            uvec2 s=texelFetch(Surface,cand,0).rg;
+            if(surfaceReflective(s) && surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
+                selected=cand; nearest=d; data=s; valid=true; break;
+            }
+        }
+        if(!valid) return;
+    }
 
     vec2 uv=(vec2(selected)+0.5)/vec2(depthSize);
     vec3 position=mat3(InverseView)*viewPosition(uv,nearest);
@@ -37,9 +48,9 @@ void main() {
     // 掠射角极小（垂直视线）时仅保留微弱环境背景，跳过繁重的 SSR 步进
     float weight=surfaceFresnel(data,normal,toEye)*WATER_REFLECTION_STRENGTH*surfaceVisibility(data);
     if(weight<0.035) {
-        reflection=vec4(sulkanReflectionBackground(position,ray,surfaceSky(data),local,false),1.0);
+        reflection=sulkanReflectionBackground(position,ray,surfaceSky(data),local,false);
         return;
     }
-    reflection=vec4(sulkanWaterReflection(position,normal,ray,surfaceSky(data),local),1.0);
+    reflection=sulkanWaterReflection(position,normal,ray,surfaceSky(data),local);
 #endif
 }

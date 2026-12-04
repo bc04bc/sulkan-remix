@@ -7,5 +7,5 @@ vec3 resolveWaterReflection(vec2 uv, uvec2 data, vec3 position, vec3 local) {
     vec3 normal = surfaceNormal(data.x);
     vec3 toEye = normalize(sulkanCameraOffset() - position);
     float fresnel = surfaceFresnel(data, normal, toEye);
-    return mix(local, reflected.rgb, fresnel * WATER_REFLECTION_STRENGTH * surfaceVisibility(data));
+    return mix(local, reflected.rgb, fresnel * WATER_REFLECTION_STRENGTH * surfaceVisibility(data) * reflected.a);
 }

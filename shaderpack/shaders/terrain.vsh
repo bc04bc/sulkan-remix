@@ -18,11 +18,9 @@ layout(location=5) flat out uint materialId;
 layout(location=6) flat out uint terrainMaterial;
 void main() {
     // Decode the compact 20-bit XYZ and section index defined by Sodium's mesh ABI.
-    vec3 local;
-    for (uint axis=0u; axis<3u; ++axis) {
-        uint value = (((a_Position.x >> (axis*10u)) & 1023u) << 10u) | ((a_Position.y >> (axis*10u)) & 1023u);
-        local[axis] = float(value) / 32768.0 - 8.0;
-    }
+    uvec3 shifts = uvec3(0u, 10u, 20u);
+    uvec3 values = (((a_Position.xxx >> shifts) & 1023u) << 10u) | ((a_Position.yyy >> shifts) & 1023u);
+    vec3 local = vec3(values) / 32768.0 - 8.0;
     uint section = a_LightAndData.w;
     vec3 sectionOffset = vec3((section >> 5u) & 7u, section & 3u, (section >> 2u) & 7u) * 16.0;
     relativePosition = local + sectionOffset + u_RegionOffset;

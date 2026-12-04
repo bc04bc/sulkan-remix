@@ -5,7 +5,7 @@ uniform sampler2D Previous;
 layout(location=0) out float exposure;
 void main() {
     vec2 total=vec2(0);
-    for(int y=0;y<18;y++) for(int x=0;x<32;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
+    for(int y=0;y<3;y++) for(int x=0;x<4;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
     float previous=texelFetch(Previous,ivec2(0),0).r;
     bool valid=previous>=0.5 && previous<=8.0 && !isnan(previous) && !isinf(previous);
     if(total.y<=0.0001) { exposure=valid?previous:1.0; return; }

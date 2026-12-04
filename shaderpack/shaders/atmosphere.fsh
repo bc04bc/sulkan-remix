@@ -38,6 +38,11 @@ void main() {
     vec2 blGrad = vec2(dFdx(lightL.x), dFdy(lightL.x));
 
     float depth = texture(Depth, texCoord).r;
+    // 深度突变边缘抑制：防止方块轮廓处 2x2 Quad 差分产生虚假高亮/阴影锯齿
+    float depthGrad = max(abs(dFdx(depth)), abs(dFdy(depth)));
+    float edgeSuppress = 1.0 - smoothstep(0.0005, 0.003, depthGrad);
+    lumaGrad *= edgeSuppress;
+    blGrad *= edgeSuppress;
     float handDepth = texture(HandDepth, texCoord).r;
     if (handDepth > 1e-7) {
         if (HandProjectionValid.x > 0.5 && abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5) {
@@ -59,6 +64,7 @@ void main() {
     bool sky = depth <= 1e-7;
     vec3 ray = sulkanRay(texCoord);
     vec3 viewSurface = sky ? vec3(0) : viewPosition(texCoord, depth);
+    vec3 position = sky ? vec3(0) : mat3(InverseView) * viewSurface;
     float distanceToScene = sky ? 60000.0 : min(length(viewSurface), 60000.0);
     bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5;
     bool air = CameraPositionHighAndFogType.w < 0.5;
@@ -101,7 +107,6 @@ void main() {
     // =========================================================================
     if (!sky && nativeSurface && overworld && air) {
         vec3 albedo = c;
-        vec3 position = mat3(InverseView) * viewSurface;
         vec3 normal = surfaceNormal(surface.x);
         vec3 toEye = normalize(sulkanCameraOffset() - position);
         uint matId = surfaceMaterialId(surface);
@@ -223,8 +228,16 @@ void main() {
         float rim = (rimN * rimN * rimN * rimN) * (rimS * rimS * rimS) * (1.0 - max(normal.y, 0.0));
         lighting += portLightPalette() * (rim * sunVisibility * skyLight * 0.32);
 
-        // 调用带 4-Step 屏幕空间动态遮挡阴影与高光的升级版手持光源！
-        vec3 heldLight = sulkanHeldLightAdvanced(position, specNormal, toEye, 0.45, Depth);
+        float wet = (!isWater && !isPlant && matId < 9u)
+            ? WET_SURFACES * WorldTimeWeatherDimension.y * smoothstep(0.88, 1.0, lightL.y) * smoothstep(0.0, 0.7, normal.y)
+            : 0.0;
+        float materialWeight = (matId >= 6u && matId <= 8u) ? MATERIAL_SHEEN : 0.0;
+        float microRough = clamp(1.0 - (rawLuma - 0.35) * 0.75, 0.70, 1.30);
+        float roughness = isWater ? 0.14 : (isIce ? 0.28 * microRough : mix(0.66, matId == 6u ? 0.20 : (matId == 8u ? 0.58 : 0.38), materialWeight) * microRough);
+        if (!isWater) roughness = clamp(roughness + smoothstep(12.0, 64.0, distanceToScene) * 0.22, 0.14, 0.95);
+
+        // 调用带 4-Step 屏幕空间动态遮挡阴影与高光的升级版手持光源（传入真实材质粗糙度）
+        vec3 heldLight = sulkanHeldLightAdvanced(position, specNormal, toEye, mix(roughness, 0.20, wet), Depth);
         c = albedo * (lighting + heldLight) + warmBlock * blockSpec;
 
         float nearSource = smoothstep(0.65, 1.0, lightL.x);
@@ -237,15 +250,7 @@ void main() {
                 c += portLightPalette() * sulkanSunSpecular(normal, toEye, 0.14, 0.025) * sunVisibility * skyLight;
             }
         } else if (!isPlant) {
-            float wet = WET_SURFACES * WorldTimeWeatherDimension.y * smoothstep(0.88, 1.0, lightL.y) * smoothstep(0.0, 0.7, normal.y);
-            if (matId >= 9u) wet = 0.0;
             c *= (1.0 - 0.22 * wet);
-
-            float materialWeight = (matId >= 6u && matId <= 8u) ? MATERIAL_SHEEN : 0.0;
-            // 纹理暗部（砖缝）粗糙，亮部（晶体/抛光面）光滑
-            float microRough = clamp(1.0 - (rawLuma - 0.35) * 0.75, 0.70, 1.30);
-            float roughness = mix(0.66, matId == 6u ? 0.20 : (matId == 8u ? 0.58 : 0.38), materialWeight) * microRough;
-            roughness = clamp(roughness + smoothstep(12.0, 64.0, distanceToScene) * 0.22, 0.14, 0.95);
             float reflectance = mix(0.038, 0.22, matId == 6u ? materialWeight : 0.0);
             if (isIce) { roughness = 0.28 * microRough; reflectance = 0.035; }
 
@@ -278,7 +283,6 @@ void main() {
 
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
     if (nativeSurface && surfaceReflective(surface) && air) {
-        vec3 position = mat3(InverseView) * viewSurface;
         c = toLinear(resolveWaterReflection(texCoord, surface, position, pow(max(c, vec3(0)), vec3(1.0/2.2))));
     }
 #endif
@@ -295,7 +299,6 @@ void main() {
 
     // 非地形表面（原版实体、掉落物、粒子）：补充太阳高光与升级版手持光
     if (!sky && !nativeSurface) {
-        vec3 position = mat3(InverseView) * viewSurface;
         vec3 normal = normalize(mat3(InverseView) * depthSurfaceNormal(Depth, texCoord) + vec3(0, 1e-8, 0));
         if (overworld && air) {
             vec3 toEye = normalize(sulkanCameraOffset() - position);
@@ -318,15 +321,17 @@ void main() {
                 float gbufFog = 1.0 - surfaceVisibility(surface);
                 fog = max(fog, gbufFog);
             }
-            float towardSun = max(dot(ray, SunDirectionAndRainBrightness.xyz), 0.0);
-            float horizon = 1.0 - smoothstep(0.0, 0.5, abs(ray.y));
-            vec3 distanceTint = mix(vec3(0.88, 0.97, 1.10), vec3(1.12, 1.01, 0.88),
-                towardSun * towardSun * horizon);
-            float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
-            float ts2 = towardSun * towardSun;
-            float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
-            vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
-            c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
+            if (fog > 0.002) {
+                float towardSun = max(dot(ray, SunDirectionAndRainBrightness.xyz), 0.0);
+                float horizon = 1.0 - smoothstep(0.0, 0.5, abs(ray.y));
+                vec3 distanceTint = mix(vec3(0.88, 0.97, 1.10), vec3(1.12, 1.01, 0.88),
+                    towardSun * towardSun * horizon);
+                float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
+                float ts2 = towardSun * towardSun;
+                float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
+                vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
+                c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
+            }
         }
         c = c * (1.0 - cloud.a) + cloud.rgb;
         c += portLightPalette() * light.y * SUN_SHAFTS * 0.8;

@@ -41,14 +41,16 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float shadow = 1.0;
     vec3 viewStart = mat3(View) * (position + specNormal * 0.05);
     vec3 viewEnd   = mat3(View) * lightPos;
-    vec3 viewStep  = (viewEnd - viewStart) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+    vec4 clipStart = Projection * vec4(viewStart, 1.0);
+    vec4 clipEnd   = Projection * vec4(viewEnd, 1.0);
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float projZ2 = InverseProjection[2][3];
     float projZ3 = InverseProjection[3][3];
 
     for (int i = 0; i < 4; i++) {
-        vec3 sampleView = viewStart + viewStep * (float(i) + 0.3 + dither * 0.7);
-        vec4 clip = Projection * vec4(sampleView, 1.0);
+        float t = (float(i) + 0.3 + dither * 0.7) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+        vec3 sampleView = mix(viewStart, viewEnd, t);
+        vec4 clip = mix(clipStart, clipEnd, t);
         if (clip.w <= 0.05) continue;
         vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
         if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;

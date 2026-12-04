@@ -471,6 +471,14 @@
         1
       ],
       "history": true
+    },
+    "exposure.meter.coarse": {
+      "format": "RG32_FLOAT",
+      "size": [
+        4,
+        3,
+        1
+      ]
     }
   },
   "passes": [
@@ -604,10 +612,20 @@
       ]
     },
     {
+      "name": "exposure-reduce",
+      "fragment": "shaders/exposure-reduce.fsh",
+      "reads": {
+        "Meter": "exposure.meter"
+      },
+      "writes": [
+        "exposure.meter.coarse"
+      ]
+    },
+    {
       "name": "exposure-adapt",
       "fragment": "shaders/exposure-adapt.fsh",
       "reads": {
-        "Meter": "exposure.meter",
+        "Meter": "exposure.meter.coarse",
         "Previous": "exposure.adapted@previous"
       },
       "writes": [
