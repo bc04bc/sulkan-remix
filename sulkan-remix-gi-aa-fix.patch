@@ -1,0 +1,233 @@
+diff --git a/shaderpack/shaders/atmosphere.fsh b/shaderpack/shaders/atmosphere.fsh
+index e1d9954..ff88dca 100644
+--- a/shaderpack/shaders/atmosphere.fsh
++++ b/shaderpack/shaders/atmosphere.fsh
+@@ -12,6 +12,7 @@ layout(location=0) in vec2 texCoord;
+ layout(location=0) out vec4 hdr;
+ uniform sampler2D Scene;
+ uniform usampler2D Surface;
++uniform sampler2D GiBleed;
+ uniform sampler2D Weather;
+ uniform sampler2D Depth;
+ uniform sampler2D HandDepth;
+@@ -127,7 +128,7 @@ void main() {
+         // 利用砖缝/木纹/矿石的明暗梯度偏转高光法线，距离超过 32 格平滑淡出防止摩尔纹！
+         vec3 specNormal = normal;
+         if (!isWater && !isPlant) {
+-            float bumpFade = (1.0 - smoothstep(10.0, 36.0, distanceToScene)) * MATERIAL_SHEEN;
++            float bumpFade = (1.0 - smoothstep(8.0, 28.0, distanceToScene)) * smoothstep(0.15, 0.55, abs(dot(normal, toEye))) * MATERIAL_SHEEN;
+             vec3 camRight = vec3(InverseView[0][0], InverseView[0][1], InverseView[0][2]);
+             vec3 camUp    = vec3(InverseView[1][0], InverseView[1][1], InverseView[1][2]);
+             vec3 bumpOffset = (camRight * lumaGrad.x + camUp * lumaGrad.y) * (2.2 * bumpFade);
+@@ -214,10 +215,16 @@ void main() {
+             vec3 chroma = albedo / max(rawLuma, 0.05);
+             warmBlock = mix(warmBlock, chroma * 1.45, 0.75);
+         }
+-        // 叠加来自 lighting.fsh 半分辨率屏幕空间的彩色光照扩散（Screen-Space Colored Light Bleeding）
++        // 叠加全彩屏幕空间 GI 扩散（大半径低分辨率模糊 + 局部邻域增强）
++        vec4 giBleed = texture(GiBleed, texCoord);
++        if (giBleed.a > 1e-4) {
++            vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
++            float giStrength = clamp(giBleed.a * 3.5, 0.0, 1.0) * smoothstep(0.02, 0.25, bl);
++            warmBlock = mix(warmBlock, giHue * 1.65, giStrength * 0.90);
++        }
+         if (abs(light.b) + abs(light.a) > 1e-4) {
+-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.25;
+-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.5, 0.0, 0.75));
++            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.35;
++            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.45));
+         }
+ 
+         lighting += warmBlock * (blockLight * microOccl * blockDirShade * blockContactShadow * 1.70);
+diff --git a/shaderpack/shaders/final.fsh b/shaderpack/shaders/final.fsh
+index 880875d..1b27c15 100644
+--- a/shaderpack/shaders/final.fsh
++++ b/shaderpack/shaders/final.fsh
+@@ -33,13 +33,15 @@ vec3 antialiasAndSharpen(vec2 uv) {
+     float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+     float range = lMax - lMin;
+     
+-    // 非边缘平坦纹理区域：执行带死区的 AMD CAS 自适应微锐化，增强方块纹理质感！
+-    if (range < max(0.03, lMax * 0.10)) {
+-        vec3 crossMean = (n + s + w + e) * 0.25;
+-        float sharpenMask = smoothstep(0.004, 0.012, range) * (1.0 - clamp(range * 8.0, 0.0, 1.0));
+-        return max(center + (center - crossMean) * (0.22 * sharpenMask), vec3(0.0));
+-    }
+-    
++    float threshold = max(0.03, lMax * 0.10);
++    vec3 crossMean = (n + s + w + e) * 0.25;
++    float edgeFactor = smoothstep(threshold * 0.65, threshold * 1.35, range);
++
++    // 平坦区域微锐化，随边缘强度平滑淡出，彻底消除阈值跳变闪烁
++    float sharpenMask = smoothstep(0.005, 0.015, range) * (1.0 - edgeFactor);
++    vec3 sharpened = max(center + (center - crossMean) * (0.16 * sharpenMask), vec3(0.0));
++    if (edgeFactor <= 0.001) return sharpened;
++
+     float lNW = aaLuma(texture(Source, uv + vec2(-0.5, -0.5) * pixel).rgb);
+     float lNE = aaLuma(texture(Source, uv + vec2( 0.5, -0.5) * pixel).rgb);
+     float lSW = aaLuma(texture(Source, uv + vec2(-0.5,  0.5) * pixel).rgb);
+@@ -53,7 +55,6 @@ vec3 antialiasAndSharpen(vec2 uv) {
+     float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+     dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * pixel;
+     
+-    // 使用快速 Reversed-Karis 权重替代 8 次 vec3 sqrt()，既防止高光吞噬暗部，又省下 24 条硬件开方指令！
+     vec3 s0 = max(texture(Source, uv + dir * (1.0/3.0 - 0.5)).rgb, vec3(0.0));
+     vec3 s1 = max(texture(Source, uv + dir * (2.0/3.0 - 0.5)).rgb, vec3(0.0));
+     vec3 rgbA = 0.5 * (s0 + s1);
+@@ -67,8 +68,8 @@ vec3 antialiasAndSharpen(vec2 uv) {
+     
+     float subpix = clamp(abs(((lN + lS + lW + lE) * 0.25) - lM) / max(range, 1e-4), 0.0, 1.0);
+     subpix = subpix * subpix * (3.0 - 2.0 * subpix);
+-    vec3 crossMean = (n + s + w + e) * 0.25;
+-    return mix(resolved, crossMean, subpix * 0.30);
++    vec3 aa = mix(resolved, crossMean, subpix * 0.55);
++    return mix(sharpened, aa, edgeFactor);
+ #else
+     return center;
+ #endif
+diff --git a/shaderpack/shaders/gi-blur.fsh b/shaderpack/shaders/gi-blur.fsh
+new file mode 100644
+index 0000000..2feed4b
+--- /dev/null
++++ b/shaderpack/shaders/gi-blur.fsh
+@@ -0,0 +1,14 @@
++#version 450
++#include "shaders/common.glsl"
++layout(location=0) in vec2 texCoord;
++layout(location=0) out vec4 gi;
++uniform sampler2D Source;
++void main() {
++    vec2 d = 3.0 / vec2(textureSize(Source, 0));
++    vec4 c = texture(Source, texCoord) * 0.20;
++    c += texture(Source, texCoord + vec2( d.x,  d.y)) * 0.20;
++    c += texture(Source, texCoord + vec2(-d.x,  d.y)) * 0.20;
++    c += texture(Source, texCoord + vec2( d.x, -d.y)) * 0.20;
++    c += texture(Source, texCoord + vec2(-d.x, -d.y)) * 0.20;
++    gi = c;
++}
+diff --git a/shaderpack/shaders/gi-seed.fsh b/shaderpack/shaders/gi-seed.fsh
+new file mode 100644
+index 0000000..8f98de9
+--- /dev/null
++++ b/shaderpack/shaders/gi-seed.fsh
+@@ -0,0 +1,31 @@
++#version 450
++#include "shaders/common.glsl"
++#include "shaders/surface-data.glsl"
++layout(location=0) in vec2 texCoord;
++layout(location=0) out vec4 gi;
++uniform sampler2D Scene;
++uniform usampler2D Surface;
++void main() {
++    ivec2 size = textureSize(Surface, 0);
++    ivec2 base = clamp(ivec2(texCoord * vec2(size)), ivec2(0), size - 2);
++    vec3 sumColor = vec3(0.0);
++    float sumWeight = 0.0;
++    for (int y = 0; y < 2; y++) {
++        for (int x = 0; x < 2; x++) {
++            ivec2 p = base + ivec2(x, y);
++            uvec2 s = texelFetch(Surface, p, 0).rg;
++            uint m = surfaceMaterialId(s);
++            if (m >= 9u && m <= 11u) {
++                vec3 col = toLinear(texelFetch(Scene, p, 0).rgb);
++                float maxC = max(col.r, max(col.g, col.b));
++                float minC = min(col.r, min(col.g, col.b));
++                float sat = (maxC - minC) / max(maxC, 1e-4);
++                // 过滤火把木棍等低亮度/低饱和杂色，聚焦火焰与发光核心
++                float w = smoothstep(0.18, 0.55, maxC) * (0.25 + 0.75 * sat);
++                sumColor += col * w;
++                sumWeight += w;
++            }
++        }
++    }
++    gi = vec4(sumColor * 0.25, sumWeight * 0.25);
++}
+diff --git a/shaderpack/sulkan.json b/shaderpack/sulkan.json
+index 684d933..e49811b 100644
+--- a/shaderpack/sulkan.json
++++ b/shaderpack/sulkan.json
+@@ -479,6 +479,18 @@
+         3,
+         1
+       ]
++    },
++    "gi.seed": {
++      "format": "RGBA16_FLOAT",
++      "scale": 0.25
++    },
++    "gi.bleed": {
++      "format": "RGBA16_FLOAT",
++      "scale": 0.125
++    },
++    "gi.blur": {
++      "format": "RGBA16_FLOAT",
++      "scale": 0.125
+     }
+   },
+   "passes": [
+@@ -523,6 +535,43 @@
+         "water.reflection"
+       ]
+     },
++    {
++      "name": "gi-seed",
++      "fragment": "shaders/gi-seed.fsh",
++      "reads": {
++        "Scene": "$scene",
++        "Surface": "surface.data"
++      },
++      "writes": [
++        "gi.seed"
++      ]
++    },
++    {
++      "name": "gi-bleed-down",
++      "fragment": "shaders/gi-blur.fsh",
++      "reads": {
++        "Source": "gi.seed"
++      },
++      "writes": [
++        "gi.bleed"
++      ],
++      "linearReads": [
++        "Source"
++      ]
++    },
++    {
++      "name": "gi-bleed-wide",
++      "fragment": "shaders/gi-blur.fsh",
++      "reads": {
++        "Source": "gi.bleed"
++      },
++      "writes": [
++        "gi.blur"
++      ],
++      "linearReads": [
++        "Source"
++      ]
++    },
+     {
+       "name": "atmosphere",
+       "fragment": "shaders/atmosphere.fsh",
+@@ -535,7 +584,8 @@
+         "CloudDistance": "clouds.distance",
+         "Lighting": "lighting.half",
+         "Surface": "surface.data",
+-        "WaterReflection": "water.reflection"
++        "WaterReflection": "water.reflection",
++        "GiBleed": "gi.blur"
+       },
+       "writes": [
+         "scene.hdr"
+@@ -558,7 +608,10 @@
+             "WATER_REFLECTION_STRENGTH"
+           ]
+         ]
+-      }
++      },
++      "linearReads": [
++        "GiBleed"
++      ]
+     },
+     {
+       "name": "bloom-seed",

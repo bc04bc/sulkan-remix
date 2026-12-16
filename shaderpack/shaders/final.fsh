@@ -33,13 +33,15 @@ vec3 antialiasAndSharpen(vec2 uv) {
     float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
     float range = lMax - lMin;
     
-    // 非边缘平坦纹理区域：执行带死区的 AMD CAS 自适应微锐化，增强方块纹理质感！
-    if (range < max(0.03, lMax * 0.10)) {
-        vec3 crossMean = (n + s + w + e) * 0.25;
-        float sharpenMask = smoothstep(0.004, 0.012, range) * (1.0 - clamp(range * 8.0, 0.0, 1.0));
-        return max(center + (center - crossMean) * (0.22 * sharpenMask), vec3(0.0));
-    }
-    
+    float threshold = max(0.03, lMax * 0.10);
+    vec3 crossMean = (n + s + w + e) * 0.25;
+    float edgeFactor = smoothstep(threshold * 0.65, threshold * 1.35, range);
+
+    // 平坦区域微锐化，随边缘强度平滑淡出，彻底消除阈值跳变闪烁
+    float sharpenMask = smoothstep(0.005, 0.015, range) * (1.0 - edgeFactor);
+    vec3 sharpened = max(center + (center - crossMean) * (0.16 * sharpenMask), vec3(0.0));
+    if (edgeFactor <= 0.001) return sharpened;
+
     float lNW = aaLuma(texture(Source, uv + vec2(-0.5, -0.5) * pixel).rgb);
     float lNE = aaLuma(texture(Source, uv + vec2( 0.5, -0.5) * pixel).rgb);
     float lSW = aaLuma(texture(Source, uv + vec2(-0.5,  0.5) * pixel).rgb);
@@ -53,7 +55,6 @@ vec3 antialiasAndSharpen(vec2 uv) {
     float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
     dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * pixel;
     
-    // 使用快速 Reversed-Karis 权重替代 8 次 vec3 sqrt()，既防止高光吞噬暗部，又省下 24 条硬件开方指令！
     vec3 s0 = max(texture(Source, uv + dir * (1.0/3.0 - 0.5)).rgb, vec3(0.0));
     vec3 s1 = max(texture(Source, uv + dir * (2.0/3.0 - 0.5)).rgb, vec3(0.0));
     vec3 rgbA = 0.5 * (s0 + s1);
@@ -67,8 +68,8 @@ vec3 antialiasAndSharpen(vec2 uv) {
     
     float subpix = clamp(abs(((lN + lS + lW + lE) * 0.25) - lM) / max(range, 1e-4), 0.0, 1.0);
     subpix = subpix * subpix * (3.0 - 2.0 * subpix);
-    vec3 crossMean = (n + s + w + e) * 0.25;
-    return mix(resolved, crossMean, subpix * 0.30);
+    vec3 aa = mix(resolved, crossMean, subpix * 0.55);
+    return mix(sharpened, aa, edgeFactor);
 #else
     return center;
 #endif

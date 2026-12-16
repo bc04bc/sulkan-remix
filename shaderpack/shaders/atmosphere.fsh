@@ -12,6 +12,7 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 hdr;
 uniform sampler2D Scene;
 uniform usampler2D Surface;
+uniform sampler2D GiBleed;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
@@ -28,21 +29,18 @@ uniform sampler2D Lighting;
 
 void main() {
     vec3 c = toLinear(texture(Scene, texCoord).rgb);
-    // 无条件前置计算屏幕亮度梯度（1-cycle 硬件 Quad 差分），用于后续构建零成本材质凹凸微法线！
+    // 使用逐像素精确差分 dFdxFine/dFdyFine，避免 2x2 Quad 粗导数在纹理上产生块状伪影
     float rawLuma = dot(c, vec3(0.299, 0.587, 0.114));
-    vec2 lumaGrad = vec2(dFdx(rawLuma), dFdy(rawLuma));
+    vec2 lumaGrad = vec2(dFdxFine(rawLuma), dFdyFine(rawLuma));
 
     uvec2 surface = texture(Surface, texCoord).rg;
     vec2 lightL = surfaceLightLevel(surface);
-    // 1-Cycle 硬件差分获取方块光在屏幕上的入射方向（用于生成非太阳光源的凹凸立体阴影与高光！）
-    vec2 blGrad = vec2(dFdx(lightL.x), dFdy(lightL.x));
 
     float depth = texture(Depth, texCoord).r;
-    // 深度突变边缘抑制：防止方块轮廓处 2x2 Quad 差分产生虚假高亮/阴影锯齿
-    float depthGrad = max(abs(dFdx(depth)), abs(dFdy(depth)));
+    // 深度突变边缘抑制：防止方块轮廓处差分产生虚假高亮/阴影锯齿
+    float depthGrad = max(abs(dFdxFine(depth)), abs(dFdyFine(depth)));
     float edgeSuppress = 1.0 - smoothstep(0.0005, 0.003, depthGrad);
     lumaGrad *= edgeSuppress;
-    blGrad *= edgeSuppress;
     float handDepth = texture(HandDepth, texCoord).r;
     if (handDepth > 1e-7) {
         if (HandProjectionValid.x > 0.5 && abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5) {
@@ -127,10 +125,10 @@ void main() {
         // 利用砖缝/木纹/矿石的明暗梯度偏转高光法线，距离超过 32 格平滑淡出防止摩尔纹！
         vec3 specNormal = normal;
         if (!isWater && !isPlant) {
-            float bumpFade = (1.0 - smoothstep(10.0, 36.0, distanceToScene)) * MATERIAL_SHEEN;
+            float bumpFade = (1.0 - smoothstep(8.0, 28.0, distanceToScene)) * smoothstep(0.15, 0.55, abs(dot(normal, toEye))) * MATERIAL_SHEEN;
             vec3 camRight = vec3(InverseView[0][0], InverseView[0][1], InverseView[0][2]);
             vec3 camUp    = vec3(InverseView[1][0], InverseView[1][1], InverseView[1][2]);
-            vec3 bumpOffset = (camRight * lumaGrad.x + camUp * lumaGrad.y) * (2.2 * bumpFade);
+            vec3 bumpOffset = (camRight * lumaGrad.x + camUp * lumaGrad.y) * (1.0 * bumpFade);
             // 剥离法线方向分量，仅在切平面内扰动
             bumpOffset -= normal * dot(normal, bumpOffset);
             specNormal = normalize(normal - clamp(bumpOffset, vec3(-0.35), vec3(0.35)));
@@ -139,7 +137,7 @@ void main() {
         // 3. 半球天空环境光与暖色地面反弹光（Fake GI Bounce）
         vec3 zenithSky = mix(vec3(0.012, 0.020, 0.045), vec3(0.28, 0.46, 0.78), daylight);
         vec3 groundBounce = portLightPalette() * vec3(0.44, 0.36, 0.25) * (0.4 + 0.6 * daylight);
-        float hemiWeight = specNormal.y * 0.5 + 0.5;
+        float hemiWeight = normal.y * 0.5 + 0.5;
         vec3 skyFill = mix(groundBounce * 0.45, zenithSky, hemiWeight) * axisShade;
         skyFill = mix(skyFill, vec3(dot(skyFill, vec3(0.299, 0.587, 0.114))), WorldTimeWeatherDimension.y * 0.65);
 
@@ -173,7 +171,7 @@ void main() {
             lighting = vec3(0.024) + skyLight * (leafSky + direct * 0.92 + leafGlow);
         } else {
             // 固体、草地与水体光照
-            float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, dot(specNormal, sunDirection)) * sunFacing;
+            float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
             vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.6) * smoothstep(0.1, 0.9, lightL.y) * 0.28;
             lighting = vec3(0.020) + skyLight * (skyFill * 0.45 + giFill + direct * 1.08);
@@ -188,22 +186,7 @@ void main() {
         float bl = lightL.x;
         float blockLight = bl * bl * bl * (bl * 1.8 + 0.2);
 
-        // 重构方块光源 3D 入射向量：让砖块缝隙和背向火把的侧面产生真实的立体阴影！
-        vec3 camRight = vec3(InverseView[0][0], InverseView[0][1], InverseView[0][2]);
-        vec3 camUp    = vec3(InverseView[1][0], InverseView[1][1], InverseView[1][2]);
-        vec3 blockLightDir = camRight * blGrad.x + camUp * blGrad.y;
-        float blGradLen = length(blockLightDir);
-        float blockDirShade = 1.0;
-        float blockSpec = 0.0;
-        if (blGradLen > 1e-5 && !isPlant && !isWater) {
-            vec3 pDir = normalize(blockLightDir / blGradLen + toEye * 0.35);
-            // 朝向火把的微凹凸面受光增强，背向火把的凹陷处压暗产生非太阳光阴影！
-            blockDirShade = clamp(0.62 + 0.68 * dot(specNormal, pDir), 0.45, 1.35);
-            // 火把/灯笼在矿石和石砖表面的暖色微高光
-            vec3 bHalf = normalize(pDir + toEye);
-            blockSpec = pow(max(dot(specNormal, bHalf), 0.0), 16.0) * bl * bl * MATERIAL_SHEEN * 0.35;
-        }
-        // 结合 SSAO 深度强化角落接触阴影（让火把照亮的墙角、箱子底有深邃投影）
+        // 结合 SSAO 深度强化角落接触阴影（避免对 8-bit 量化方块光求导产生等高线纹路）
         float blockContactShadow = mix(1.0, light.x * light.x, 0.65);
 
         // 基础普朗克色温 + 局部发光材质色彩注入（灵魂蓝、红石红、海晶青、紫水晶紫）
@@ -214,13 +197,19 @@ void main() {
             vec3 chroma = albedo / max(rawLuma, 0.05);
             warmBlock = mix(warmBlock, chroma * 1.45, 0.75);
         }
-        // 叠加来自 lighting.fsh 半分辨率屏幕空间的彩色光照扩散（Screen-Space Colored Light Bleeding）
+        // 叠加全彩屏幕空间 GI 扩散（大半径低分辨率模糊 + 局部邻域增强）
+        vec4 giBleed = texture(GiBleed, texCoord);
+        if (giBleed.a > 1e-4) {
+            vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
+            float giStrength = clamp(giBleed.a * 3.5, 0.0, 1.0) * smoothstep(0.02, 0.25, bl);
+            warmBlock = mix(warmBlock, giHue * 1.65, giStrength * 0.90);
+        }
         if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.25;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.5, 0.0, 0.75));
+            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.35;
+            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.45));
         }
 
-        lighting += warmBlock * (blockLight * microOccl * blockDirShade * blockContactShadow * 1.70);
+        lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);
 
         // 逆光边缘菲涅尔金边（Rim Light）：勾勒方块与树冠立体轮廓
         float rimN = 1.0 - max(dot(specNormal, toEye), 0.0);
@@ -238,7 +227,7 @@ void main() {
 
         // 调用带 4-Step 屏幕空间动态遮挡阴影与高光的升级版手持光源（传入真实材质粗糙度）
         vec3 heldLight = sulkanHeldLightAdvanced(position, specNormal, toEye, mix(roughness, 0.20, wet), Depth);
-        c = albedo * (lighting + heldLight) + warmBlock * blockSpec;
+        c = albedo * (lighting + heldLight);
 
         float nearSource = smoothstep(0.65, 1.0, lightL.x);
         c += warmBlock * (nearSource * nearSource * 0.05 * clamp(LIGHT_WARMTH, 0.0, 1.5));

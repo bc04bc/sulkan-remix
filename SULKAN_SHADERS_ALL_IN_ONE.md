@@ -41,6 +41,9 @@
 - [shaders/cloud-field.glsl](#shaderscloudfieldglsl)
 - [shaders/cloud-volume.glsl](#shaderscloudvolumeglsl)
 - [shaders/ground-mist.glsl](#shadersgroundmistglsl)
+- [shaders/exposure-reduce.fsh](#shadersexposurereducefsh)
+- [shaders/gi-blur.fsh](#shadersgiblurfsh)
+- [shaders/gi-seed.fsh](#shadersgiseedfsh)
 
 ---
 
@@ -520,6 +523,26 @@
         1
       ],
       "history": true
+    },
+    "exposure.meter.coarse": {
+      "format": "RG32_FLOAT",
+      "size": [
+        4,
+        3,
+        1
+      ]
+    },
+    "gi.seed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "gi.bleed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
+    },
+    "gi.blur": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
     }
   },
   "passes": [
@@ -565,6 +588,43 @@
       ]
     },
     {
+      "name": "gi-seed",
+      "fragment": "shaders/gi-seed.fsh",
+      "reads": {
+        "Scene": "$scene",
+        "Surface": "surface.data"
+      },
+      "writes": [
+        "gi.seed"
+      ]
+    },
+    {
+      "name": "gi-bleed-down",
+      "fragment": "shaders/gi-blur.fsh",
+      "reads": {
+        "Source": "gi.seed"
+      },
+      "writes": [
+        "gi.bleed"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "gi-bleed-wide",
+      "fragment": "shaders/gi-blur.fsh",
+      "reads": {
+        "Source": "gi.bleed"
+      },
+      "writes": [
+        "gi.blur"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
       "name": "atmosphere",
       "fragment": "shaders/atmosphere.fsh",
       "reads": {
@@ -576,7 +636,8 @@
         "CloudDistance": "clouds.distance",
         "Lighting": "lighting.half",
         "Surface": "surface.data",
-        "WaterReflection": "water.reflection"
+        "WaterReflection": "water.reflection",
+        "GiBleed": "gi.blur"
       },
       "writes": [
         "scene.hdr"
@@ -599,7 +660,10 @@
             "WATER_REFLECTION_STRENGTH"
           ]
         ]
-      }
+      },
+      "linearReads": [
+        "GiBleed"
+      ]
     },
     {
       "name": "bloom-seed",
@@ -653,10 +717,20 @@
       ]
     },
     {
+      "name": "exposure-reduce",
+      "fragment": "shaders/exposure-reduce.fsh",
+      "reads": {
+        "Meter": "exposure.meter"
+      },
+      "writes": [
+        "exposure.meter.coarse"
+      ]
+    },
+    {
       "name": "exposure-adapt",
       "fragment": "shaders/exposure-adapt.fsh",
       "reads": {
-        "Meter": "exposure.meter",
+        "Meter": "exposure.meter.coarse",
         "Previous": "exposure.adapted@previous"
       },
       "writes": [
@@ -728,11 +802,9 @@ layout(location=5) flat out uint materialId;
 layout(location=6) flat out uint terrainMaterial;
 void main() {
     // Decode the compact 20-bit XYZ and section index defined by Sodium's mesh ABI.
-    vec3 local;
-    for (uint axis=0u; axis<3u; ++axis) {
-        uint value = (((a_Position.x >> (axis*10u)) & 1023u) << 10u) | ((a_Position.y >> (axis*10u)) & 1023u);
-        local[axis] = float(value) / 32768.0 - 8.0;
-    }
+    uvec3 shifts = uvec3(0u, 10u, 20u);
+    uvec3 values = (((a_Position.xxx >> shifts) & 1023u) << 10u) | ((a_Position.yyy >> shifts) & 1023u);
+    vec3 local = vec3(values) / 32768.0 - 8.0;
     uint section = a_LightAndData.w;
     vec3 sectionOffset = vec3((section >> 5u) & 7u, section & 3u, (section >> 2u) & 7u) * 16.0;
     relativePosition = local + sectionOffset + u_RegionOffset;
@@ -825,13 +897,20 @@ void main() {
         float t = TimeDeltaFrame.x * 0.25;
         vec2 wave = vec2(cos(dot(worldXZ, vec2(2.2, 1.24)) + t * 1.2), sin(dot(worldXZ, vec2(-1.12, 2.48)) - t * 0.9));
         vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0008, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
-        float surfaceDist = length(viewPosition(screenUv, gl_FragCoord.z));
+        vec2 projScale = vec2(InverseProjection[0][0], InverseProjection[1][1]);
+        vec2 projDepth = vec2(InverseProjection[2][2], InverseProjection[3][2]);
+        vec2 projW = vec2(InverseProjection[2][3], InverseProjection[3][3]);
+        float sW = gl_FragCoord.z * projW.x + projW.y;
+        vec3 sPos = vec3((screenUv * 2.0 - 1.0) * projScale, gl_FragCoord.z * projDepth.x + projDepth.y) / (abs(sW) < 1e-6 ? 1e-6 : sW);
+        float surfaceDist = length(sPos);
         float backDepth = texture(OpaqueDepth, refractedUv).r;
-        float backDist = backDepth > 1e-7 ? length(viewPosition(refractedUv, backDepth)) : surfaceDist;
+        float bW = backDepth * projW.x + projW.y;
+        float backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW) < 1e-6 ? 1e-6 : bW)) : surfaceDist;
         if (backDist < surfaceDist) {
             refractedUv = screenUv;
             backDepth = texture(OpaqueDepth, refractedUv).r;
-            backDist = backDepth > 1e-7 ? length(viewPosition(refractedUv, backDepth)) : surfaceDist;
+            float bW2 = backDepth * projW.x + projW.y;
+            backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW2) < 1e-6 ? 1e-6 : bW2)) : surfaceDist;
         }
         float thickness = clamp(max(backDist - surfaceDist, 0.0), 0.0, 160.0);
         vec4 bg = texture(Opaque, refractedUv);
@@ -992,14 +1071,25 @@ void main() {
     if(CameraPositionHighAndFogType.w>0.5) return;
     ivec2 depthSize=textureSize(Depth,0);
     // 半分辨率目标（scale: 0.5）：每个片元对应全分辨率 2x2 块，直接映射全分辨率几何与深度
-    ivec2 selected=ivec2(gl_FragCoord.xy)*2;
-    if(selected.x>=depthSize.x || selected.y>=depthSize.y) return;
+    ivec2 base=ivec2(gl_FragCoord.xy)*2;
+    if(base.x>=depthSize.x || base.y>=depthSize.y) return;
 
+    ivec2 selected=base;
     float nearest=texelFetch(Depth,selected,0).r;
     uvec2 data=texelFetch(Surface,selected,0).rg;
-    // 关键 Early-Out：表面不可反光、不匹配或处于手部深度时立即退出，0 射线步进开销！
-    if(!surfaceReflective(data) || !surfaceMatches(data,nearest)
-        || texelFetch(HandDepth,selected,0).r>1e-7) return;
+    bool valid=surfaceReflective(data) && surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    if(!valid) {
+        ivec2 offsets[3]=ivec2[3](ivec2(1,0),ivec2(0,1),ivec2(1,1));
+        for(int i=0;i<3;i++) {
+            ivec2 cand=min(base+offsets[i],depthSize-1);
+            float d=texelFetch(Depth,cand,0).r;
+            uvec2 s=texelFetch(Surface,cand,0).rg;
+            if(surfaceReflective(s) && surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
+                selected=cand; nearest=d; data=s; valid=true; break;
+            }
+        }
+        if(!valid) return;
+    }
 
     vec2 uv=(vec2(selected)+0.5)/vec2(depthSize);
     vec3 position=mat3(InverseView)*viewPosition(uv,nearest);
@@ -1010,10 +1100,10 @@ void main() {
     // 掠射角极小（垂直视线）时仅保留微弱环境背景，跳过繁重的 SSR 步进
     float weight=surfaceFresnel(data,normal,toEye)*WATER_REFLECTION_STRENGTH*surfaceVisibility(data);
     if(weight<0.035) {
-        reflection=vec4(sulkanReflectionBackground(position,ray,surfaceSky(data),local,false),1.0);
+        reflection=sulkanReflectionBackground(position,ray,surfaceSky(data),local,false);
         return;
     }
-    reflection=vec4(sulkanWaterReflection(position,normal,ray,surfaceSky(data),local),1.0);
+    reflection=sulkanWaterReflection(position,normal,ray,surfaceSky(data),local);
 #endif
 }
 ```
@@ -1035,6 +1125,7 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 hdr;
 uniform sampler2D Scene;
 uniform usampler2D Surface;
+uniform sampler2D GiBleed;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
@@ -1051,16 +1142,18 @@ uniform sampler2D Lighting;
 
 void main() {
     vec3 c = toLinear(texture(Scene, texCoord).rgb);
-    // 无条件前置计算屏幕亮度梯度（1-cycle 硬件 Quad 差分），用于后续构建零成本材质凹凸微法线！
+    // 使用逐像素精确差分 dFdxFine/dFdyFine，避免 2x2 Quad 粗导数在纹理上产生块状伪影
     float rawLuma = dot(c, vec3(0.299, 0.587, 0.114));
-    vec2 lumaGrad = vec2(dFdx(rawLuma), dFdy(rawLuma));
+    vec2 lumaGrad = vec2(dFdxFine(rawLuma), dFdyFine(rawLuma));
 
     uvec2 surface = texture(Surface, texCoord).rg;
     vec2 lightL = surfaceLightLevel(surface);
-    // 1-Cycle 硬件差分获取方块光在屏幕上的入射方向（用于生成非太阳光源的凹凸立体阴影与高光！）
-    vec2 blGrad = vec2(dFdx(lightL.x), dFdy(lightL.x));
 
     float depth = texture(Depth, texCoord).r;
+    // 深度突变边缘抑制：防止方块轮廓处差分产生虚假高亮/阴影锯齿
+    float depthGrad = max(abs(dFdxFine(depth)), abs(dFdyFine(depth)));
+    float edgeSuppress = 1.0 - smoothstep(0.0005, 0.003, depthGrad);
+    lumaGrad *= edgeSuppress;
     float handDepth = texture(HandDepth, texCoord).r;
     if (handDepth > 1e-7) {
         if (HandProjectionValid.x > 0.5 && abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5) {
@@ -1082,6 +1175,7 @@ void main() {
     bool sky = depth <= 1e-7;
     vec3 ray = sulkanRay(texCoord);
     vec3 viewSurface = sky ? vec3(0) : viewPosition(texCoord, depth);
+    vec3 position = sky ? vec3(0) : mat3(InverseView) * viewSurface;
     float distanceToScene = sky ? 60000.0 : min(length(viewSurface), 60000.0);
     bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5;
     bool air = CameraPositionHighAndFogType.w < 0.5;
@@ -1124,7 +1218,6 @@ void main() {
     // =========================================================================
     if (!sky && nativeSurface && overworld && air) {
         vec3 albedo = c;
-        vec3 position = mat3(InverseView) * viewSurface;
         vec3 normal = surfaceNormal(surface.x);
         vec3 toEye = normalize(sulkanCameraOffset() - position);
         uint matId = surfaceMaterialId(surface);
@@ -1145,10 +1238,10 @@ void main() {
         // 利用砖缝/木纹/矿石的明暗梯度偏转高光法线，距离超过 32 格平滑淡出防止摩尔纹！
         vec3 specNormal = normal;
         if (!isWater && !isPlant) {
-            float bumpFade = (1.0 - smoothstep(10.0, 36.0, distanceToScene)) * MATERIAL_SHEEN;
+            float bumpFade = (1.0 - smoothstep(8.0, 28.0, distanceToScene)) * smoothstep(0.15, 0.55, abs(dot(normal, toEye))) * MATERIAL_SHEEN;
             vec3 camRight = vec3(InverseView[0][0], InverseView[0][1], InverseView[0][2]);
             vec3 camUp    = vec3(InverseView[1][0], InverseView[1][1], InverseView[1][2]);
-            vec3 bumpOffset = (camRight * lumaGrad.x + camUp * lumaGrad.y) * (2.2 * bumpFade);
+            vec3 bumpOffset = (camRight * lumaGrad.x + camUp * lumaGrad.y) * (1.0 * bumpFade);
             // 剥离法线方向分量，仅在切平面内扰动
             bumpOffset -= normal * dot(normal, bumpOffset);
             specNormal = normalize(normal - clamp(bumpOffset, vec3(-0.35), vec3(0.35)));
@@ -1157,7 +1250,7 @@ void main() {
         // 3. 半球天空环境光与暖色地面反弹光（Fake GI Bounce）
         vec3 zenithSky = mix(vec3(0.012, 0.020, 0.045), vec3(0.28, 0.46, 0.78), daylight);
         vec3 groundBounce = portLightPalette() * vec3(0.44, 0.36, 0.25) * (0.4 + 0.6 * daylight);
-        float hemiWeight = specNormal.y * 0.5 + 0.5;
+        float hemiWeight = normal.y * 0.5 + 0.5;
         vec3 skyFill = mix(groundBounce * 0.45, zenithSky, hemiWeight) * axisShade;
         skyFill = mix(skyFill, vec3(dot(skyFill, vec3(0.299, 0.587, 0.114))), WorldTimeWeatherDimension.y * 0.65);
 
@@ -1191,7 +1284,7 @@ void main() {
             lighting = vec3(0.024) + skyLight * (leafSky + direct * 0.92 + leafGlow);
         } else {
             // 固体、草地与水体光照
-            float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, dot(specNormal, sunDirection)) * sunFacing;
+            float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
             vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.6) * smoothstep(0.1, 0.9, lightL.y) * 0.28;
             lighting = vec3(0.020) + skyLight * (skyFill * 0.45 + giFill + direct * 1.08);
@@ -1206,22 +1299,7 @@ void main() {
         float bl = lightL.x;
         float blockLight = bl * bl * bl * (bl * 1.8 + 0.2);
 
-        // 重构方块光源 3D 入射向量：让砖块缝隙和背向火把的侧面产生真实的立体阴影！
-        vec3 camRight = vec3(InverseView[0][0], InverseView[0][1], InverseView[0][2]);
-        vec3 camUp    = vec3(InverseView[1][0], InverseView[1][1], InverseView[1][2]);
-        vec3 blockLightDir = camRight * blGrad.x + camUp * blGrad.y;
-        float blGradLen = length(blockLightDir);
-        float blockDirShade = 1.0;
-        float blockSpec = 0.0;
-        if (blGradLen > 1e-5 && !isPlant && !isWater) {
-            vec3 pDir = normalize(blockLightDir / blGradLen + toEye * 0.35);
-            // 朝向火把的微凹凸面受光增强，背向火把的凹陷处压暗产生非太阳光阴影！
-            blockDirShade = clamp(0.62 + 0.68 * dot(specNormal, pDir), 0.45, 1.35);
-            // 火把/灯笼在矿石和石砖表面的暖色微高光
-            vec3 bHalf = normalize(pDir + toEye);
-            blockSpec = pow(max(dot(specNormal, bHalf), 0.0), 16.0) * bl * bl * MATERIAL_SHEEN * 0.35;
-        }
-        // 结合 SSAO 深度强化角落接触阴影（让火把照亮的墙角、箱子底有深邃投影）
+        // 结合 SSAO 深度强化角落接触阴影（避免对 8-bit 量化方块光求导产生等高线纹路）
         float blockContactShadow = mix(1.0, light.x * light.x, 0.65);
 
         // 基础普朗克色温 + 局部发光材质色彩注入（灵魂蓝、红石红、海晶青、紫水晶紫）
@@ -1232,13 +1310,19 @@ void main() {
             vec3 chroma = albedo / max(rawLuma, 0.05);
             warmBlock = mix(warmBlock, chroma * 1.45, 0.75);
         }
-        // 叠加来自 lighting.fsh 半分辨率屏幕空间的彩色光照扩散（Screen-Space Colored Light Bleeding）
+        // 叠加全彩屏幕空间 GI 扩散（大半径低分辨率模糊 + 局部邻域增强）
+        vec4 giBleed = texture(GiBleed, texCoord);
+        if (giBleed.a > 1e-4) {
+            vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
+            float giStrength = clamp(giBleed.a * 3.5, 0.0, 1.0) * smoothstep(0.02, 0.25, bl);
+            warmBlock = mix(warmBlock, giHue * 1.65, giStrength * 0.90);
+        }
         if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.25;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.5, 0.0, 0.75));
+            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.35;
+            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.45));
         }
 
-        lighting += warmBlock * (blockLight * microOccl * blockDirShade * blockContactShadow * 1.70);
+        lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);
 
         // 逆光边缘菲涅尔金边（Rim Light）：勾勒方块与树冠立体轮廓
         float rimN = 1.0 - max(dot(specNormal, toEye), 0.0);
@@ -1246,9 +1330,17 @@ void main() {
         float rim = (rimN * rimN * rimN * rimN) * (rimS * rimS * rimS) * (1.0 - max(normal.y, 0.0));
         lighting += portLightPalette() * (rim * sunVisibility * skyLight * 0.32);
 
-        // 调用带 4-Step 屏幕空间动态遮挡阴影与高光的升级版手持光源！
-        vec3 heldLight = sulkanHeldLightAdvanced(position, specNormal, toEye, 0.45, Depth);
-        c = albedo * (lighting + heldLight) + warmBlock * blockSpec;
+        float wet = (!isWater && !isPlant && matId < 9u)
+            ? WET_SURFACES * WorldTimeWeatherDimension.y * smoothstep(0.88, 1.0, lightL.y) * smoothstep(0.0, 0.7, normal.y)
+            : 0.0;
+        float materialWeight = (matId >= 6u && matId <= 8u) ? MATERIAL_SHEEN : 0.0;
+        float microRough = clamp(1.0 - (rawLuma - 0.35) * 0.75, 0.70, 1.30);
+        float roughness = isWater ? 0.14 : (isIce ? 0.28 * microRough : mix(0.66, matId == 6u ? 0.20 : (matId == 8u ? 0.58 : 0.38), materialWeight) * microRough);
+        if (!isWater) roughness = clamp(roughness + smoothstep(12.0, 64.0, distanceToScene) * 0.22, 0.14, 0.95);
+
+        // 调用带 4-Step 屏幕空间动态遮挡阴影与高光的升级版手持光源（传入真实材质粗糙度）
+        vec3 heldLight = sulkanHeldLightAdvanced(position, specNormal, toEye, mix(roughness, 0.20, wet), Depth);
+        c = albedo * (lighting + heldLight);
 
         float nearSource = smoothstep(0.65, 1.0, lightL.x);
         c += warmBlock * (nearSource * nearSource * 0.05 * clamp(LIGHT_WARMTH, 0.0, 1.5));
@@ -1260,15 +1352,7 @@ void main() {
                 c += portLightPalette() * sulkanSunSpecular(normal, toEye, 0.14, 0.025) * sunVisibility * skyLight;
             }
         } else if (!isPlant) {
-            float wet = WET_SURFACES * WorldTimeWeatherDimension.y * smoothstep(0.88, 1.0, lightL.y) * smoothstep(0.0, 0.7, normal.y);
-            if (matId >= 9u) wet = 0.0;
             c *= (1.0 - 0.22 * wet);
-
-            float materialWeight = (matId >= 6u && matId <= 8u) ? MATERIAL_SHEEN : 0.0;
-            // 纹理暗部（砖缝）粗糙，亮部（晶体/抛光面）光滑
-            float microRough = clamp(1.0 - (rawLuma - 0.35) * 0.75, 0.70, 1.30);
-            float roughness = mix(0.66, matId == 6u ? 0.20 : (matId == 8u ? 0.58 : 0.38), materialWeight) * microRough;
-            roughness = clamp(roughness + smoothstep(12.0, 64.0, distanceToScene) * 0.22, 0.14, 0.95);
             float reflectance = mix(0.038, 0.22, matId == 6u ? materialWeight : 0.0);
             if (isIce) { roughness = 0.28 * microRough; reflectance = 0.035; }
 
@@ -1301,7 +1385,6 @@ void main() {
 
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
     if (nativeSurface && surfaceReflective(surface) && air) {
-        vec3 position = mat3(InverseView) * viewSurface;
         c = toLinear(resolveWaterReflection(texCoord, surface, position, pow(max(c, vec3(0)), vec3(1.0/2.2))));
     }
 #endif
@@ -1318,7 +1401,6 @@ void main() {
 
     // 非地形表面（原版实体、掉落物、粒子）：补充太阳高光与升级版手持光
     if (!sky && !nativeSurface) {
-        vec3 position = mat3(InverseView) * viewSurface;
         vec3 normal = normalize(mat3(InverseView) * depthSurfaceNormal(Depth, texCoord) + vec3(0, 1e-8, 0));
         if (overworld && air) {
             vec3 toEye = normalize(sulkanCameraOffset() - position);
@@ -1341,15 +1423,17 @@ void main() {
                 float gbufFog = 1.0 - surfaceVisibility(surface);
                 fog = max(fog, gbufFog);
             }
-            float towardSun = max(dot(ray, SunDirectionAndRainBrightness.xyz), 0.0);
-            float horizon = 1.0 - smoothstep(0.0, 0.5, abs(ray.y));
-            vec3 distanceTint = mix(vec3(0.88, 0.97, 1.10), vec3(1.12, 1.01, 0.88),
-                towardSun * towardSun * horizon);
-            float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
-            float ts2 = towardSun * towardSun;
-            float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
-            vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
-            c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
+            if (fog > 0.002) {
+                float towardSun = max(dot(ray, SunDirectionAndRainBrightness.xyz), 0.0);
+                float horizon = 1.0 - smoothstep(0.0, 0.5, abs(ray.y));
+                vec3 distanceTint = mix(vec3(0.88, 0.97, 1.10), vec3(1.12, 1.01, 0.88),
+                    towardSun * towardSun * horizon);
+                float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
+                float ts2 = towardSun * towardSun;
+                float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
+                vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
+                c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
+            }
         }
         c = c * (1.0 - cloud.a) + cloud.rgb;
         c += portLightPalette() * light.y * SUN_SHAFTS * 0.8;
@@ -1499,7 +1583,7 @@ uniform sampler2D Previous;
 layout(location=0) out float exposure;
 void main() {
     vec2 total=vec2(0);
-    for(int y=0;y<18;y++) for(int x=0;x<32;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
+    for(int y=0;y<3;y++) for(int x=0;x<4;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
     float previous=texelFetch(Previous,ivec2(0),0).r;
     bool valid=previous>=0.5 && previous<=8.0 && !isnan(previous) && !isinf(previous);
     if(total.y<=0.0001) { exposure=valid?previous:1.0; return; }
@@ -1561,13 +1645,15 @@ vec3 antialiasAndSharpen(vec2 uv) {
     float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
     float range = lMax - lMin;
     
-    // 非边缘平坦纹理区域：执行带死区的 AMD CAS 自适应微锐化，增强方块纹理质感！
-    if (range < max(0.03, lMax * 0.10)) {
-        vec3 crossMean = (n + s + w + e) * 0.25;
-        float sharpenMask = smoothstep(0.004, 0.012, range) * (1.0 - clamp(range * 8.0, 0.0, 1.0));
-        return max(center + (center - crossMean) * (0.22 * sharpenMask), vec3(0.0));
-    }
-    
+    float threshold = max(0.03, lMax * 0.10);
+    vec3 crossMean = (n + s + w + e) * 0.25;
+    float edgeFactor = smoothstep(threshold * 0.65, threshold * 1.35, range);
+
+    // 平坦区域微锐化，随边缘强度平滑淡出，彻底消除阈值跳变闪烁
+    float sharpenMask = smoothstep(0.005, 0.015, range) * (1.0 - edgeFactor);
+    vec3 sharpened = max(center + (center - crossMean) * (0.16 * sharpenMask), vec3(0.0));
+    if (edgeFactor <= 0.001) return sharpened;
+
     float lNW = aaLuma(texture(Source, uv + vec2(-0.5, -0.5) * pixel).rgb);
     float lNE = aaLuma(texture(Source, uv + vec2( 0.5, -0.5) * pixel).rgb);
     float lSW = aaLuma(texture(Source, uv + vec2(-0.5,  0.5) * pixel).rgb);
@@ -1581,7 +1667,6 @@ vec3 antialiasAndSharpen(vec2 uv) {
     float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
     dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * pixel;
     
-    // 使用快速 Reversed-Karis 权重替代 8 次 vec3 sqrt()，既防止高光吞噬暗部，又省下 24 条硬件开方指令！
     vec3 s0 = max(texture(Source, uv + dir * (1.0/3.0 - 0.5)).rgb, vec3(0.0));
     vec3 s1 = max(texture(Source, uv + dir * (2.0/3.0 - 0.5)).rgb, vec3(0.0));
     vec3 rgbA = 0.5 * (s0 + s1);
@@ -1595,8 +1680,8 @@ vec3 antialiasAndSharpen(vec2 uv) {
     
     float subpix = clamp(abs(((lN + lS + lW + lE) * 0.25) - lM) / max(range, 1e-4), 0.0, 1.0);
     subpix = subpix * subpix * (3.0 - 2.0 * subpix);
-    vec3 crossMean = (n + s + w + e) * 0.25;
-    return mix(resolved, crossMean, subpix * 0.30);
+    vec3 aa = mix(resolved, crossMean, subpix * 0.55);
+    return mix(sharpened, aa, edgeFactor);
 #else
     return center;
 #endif
@@ -1624,9 +1709,12 @@ void main() {
             float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
             c = mix(vec3(luma), c, 1.0 + 0.20 * (1.0 - clamp(chroma, 0.0, 1.0)));
             c = c + 0.12 * c * (1.0 - c) * (2.0 * c - 1.0);
+            luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        } else {
+            luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
         }
     }
-    luminance = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    luminance = clamp(luminance, 0.0, 1.0);
     float grade = COLOR_GRADE >= 0.5 ? (COLOR_GRADE > 0.5 ? 0.65 : 0.5) * overworld : 0.0;
     vec3 tone = mix(vec3(-0.025, 0.005, 0.035), vec3(0.04, 0.012, -0.025) * day,
         smoothstep(0.15, 0.8, luminance));
@@ -1683,7 +1771,7 @@ void main() {
 	float camDistSq = dot(position, position);
 	// 草/花(1u) > 16格(256.0) 剔除；树叶(2u) > 32格(1024.0) 剔除（砍掉森林阴影 70% 的无效三角形！）
 	if ((cutoffBits == 1u && camDistSq > 256.0) || (cutoffBits == 2u && camDistSq > 1024.0)) {
-		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+		gl_Position = vec4(uintBitsToFloat(0x7FC00000u));
 		return;
 	}
 
@@ -2027,6 +2115,20 @@ vec2 sulkanShadowTexel(int cascade) {
 	return 1.0 / vec2(textureSize(SulkanShadowMap3, 0));
 }
 
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
+	vec2 texel = sulkanShadowTexel(cascade);
+	vec2 size = 1.0 / texel;
+	vec2 footprint = uv * size - 0.5;
+	vec2 base = floor(footprint);
+	vec2 blend = footprint - base;
+	vec2 gatherUv = (base + 1.0) * texel;
+	vec4 depths = sulkanShadowGather(cascade, gatherUv);
+	vec4 visible = step(vec4(receiverDepth), depths);
+	float lower = mix(visible.w, visible.z, blend.x);
+	float upper = mix(visible.x, visible.y, blend.x);
+	return mix(lower, upper, blend.y);
+}
+
 float sulkanShadowBilinearVisibility(
 		int cascade,
 		vec2 uv,
@@ -2063,16 +2165,16 @@ float sulkanShadowPointVisibility(
 	return step(tapCompareDepth, sulkanShadowDepth(cascade, sampleUv));
 }
 
-float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth, vec2 depthGradient) {
+float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 #if SULKAN_SHADOW_FILTER_TIER <= 1
-	return sulkanShadowBilinearVisibility(cascade, uv, uv, compareDepth, depthGradient);
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
 #else
 	vec2 texel = sulkanShadowTexel(cascade);
 	// 2-Tap 旋转泊松盘（Rotated Poisson）：利用 IGN 抖动打散阶梯状阴影锯齿，采样减少一半且边缘更柔和
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
 	vec2 rot = vec2(cos(angle), sin(angle)) * texel * 0.75;
-	float s0 = sulkanShadowBilinearVisibility(cascade, uv + rot, uv, compareDepth, depthGradient);
-	float s1 = sulkanShadowBilinearVisibility(cascade, uv - rot, uv, compareDepth, depthGradient);
+	float s0 = sulkanShadowBilinearVisibilityFlat(cascade, uv + rot, compareDepth);
+	float s1 = sulkanShadowBilinearVisibilityFlat(cascade, uv - rot, compareDepth);
 	return (s0 + s1) * 0.5;
 #endif
 }
@@ -2109,17 +2211,16 @@ float sulkanCascadeSample(int cascade, vec3 position, vec3 normal, bool grassRec
 	// 足够覆盖 2x2 双线性插值跨度内的斜率高度差，0 矩阵计算即可完全消除条纹！
 	float precisionBias = (0.0035 + texelWorldSize * (0.15 + 0.18 * slope)) / max(CascadeParams[cascade].w, 1.0);
 	float compareDepth = coord.z - precisionBias;
-	vec2 depthGradient = vec2(0.0);
 
 	float visible;
 	if (grassReceiver) {
 		float allowance = clamp(texelWorldSize * (0.65 + 0.7 * slope), 0.015, 0.16);
 		float grassDepth = compareDepth - allowance / max(CascadeParams[cascade].w, 1.0);
-		visible = sulkanShadowBilinearVisibility(cascade, coord.xy, coord.xy, grassDepth, vec2(0.0));
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, grassDepth);
 	} else if (cascade > 0) {
-		visible = sulkanShadowBilinearVisibility(cascade, coord.xy, coord.xy, compareDepth, depthGradient);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, compareDepth);
 	} else {
-		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth, depthGradient);
+		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth);
 	}
 	return visible;
 }
@@ -2135,8 +2236,11 @@ float sulkanCascadeVisibility(int cascade, vec3 position, vec3 normal) {
 
 float sulkanCastShadowVisibility(vec3 position, vec3 normal, bool grassReceiver) {
 	float cameraDistance = length(position);
-	int current = sulkanSelectCascade(cameraDistance);
 	int last = sulkanLastCascade();
+	int current = last;
+	for (int cascade = 0; cascade < SULKAN_SHADOW_CASCADE_COUNT; ++cascade) {
+		if (sulkanCascadeActive(cascade) && cameraDistance <= CascadeParams[cascade].z) { current = cascade; break; }
+	}
 	if (cameraDistance >= CascadeParams[last].z) return 1.0;
 	float currentVisibility = sulkanCascadeSample(current, position, normal, grassReceiver);
 	// A cascade refreshed on an earlier frame can miss the edge of the current view until the
@@ -2437,14 +2541,16 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float shadow = 1.0;
     vec3 viewStart = mat3(View) * (position + specNormal * 0.05);
     vec3 viewEnd   = mat3(View) * lightPos;
-    vec3 viewStep  = (viewEnd - viewStart) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+    vec4 clipStart = Projection * vec4(viewStart, 1.0);
+    vec4 clipEnd   = Projection * vec4(viewEnd, 1.0);
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float projZ2 = InverseProjection[2][3];
     float projZ3 = InverseProjection[3][3];
 
     for (int i = 0; i < 4; i++) {
-        vec3 sampleView = viewStart + viewStep * (float(i) + 0.3 + dither * 0.7);
-        vec4 clip = Projection * vec4(sampleView, 1.0);
+        float t = (float(i) + 0.3 + dither * 0.7) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+        vec3 sampleView = mix(viewStart, viewEnd, t);
+        vec4 clip = mix(clipStart, clipEnd, t);
         if (clip.w <= 0.05) continue;
         vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
         if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
@@ -2756,7 +2862,7 @@ vec3 resolveWaterReflection(vec2 uv, uvec2 data, vec3 position, vec3 local) {
     vec3 normal = surfaceNormal(data.x);
     vec3 toEye = normalize(sulkanCameraOffset() - position);
     float fresnel = surfaceFresnel(data, normal, toEye);
-    return mix(local, reflected.rgb, fresnel * WATER_REFLECTION_STRENGTH * surfaceVisibility(data));
+    return mix(local, reflected.rgb, fresnel * WATER_REFLECTION_STRENGTH * surfaceVisibility(data) * reflected.a);
 }
 ```
 
@@ -2767,16 +2873,26 @@ vec3 resolveWaterReflection(vec2 uv, uvec2 data, vec3 position, vec3 local) {
 // edge confidence, geometric rejection and shared cloud/sky background.
 // Native implementation uses Vulkan [0,1] reversed depth, and current-frame opaque color.
 #include "shaders/cloud-volume.glsl"
-bool reflectionProject(vec3 position, out vec2 screen) {
-    vec4 clip=Projection*vec4(position,1.0);
+bool reflectionProjectClip(vec4 clip, out vec2 screen) {
     if(clip.w<=0.001) return false;
     screen=clip.xy/clip.w*0.5+0.5;
-    return all(greaterThan(screen,vec2(0.0))) && all(lessThan(screen,vec2(1.0))) && clip.z/clip.w>=0.0 && clip.z/clip.w<=1.0;
+    return all(greaterThan(screen,vec2(0.0))) && all(lessThan(screen,vec2(1.0))) && clip.z>=0.0 && clip.z<=clip.w;
+}
+
+float reflectionViewZ(float depth, float projZ2, float projZ3) {
+    float denom=depth*projZ2+projZ3;
+    return -1.0/(abs(denom)<1e-6?1e-6:denom);
 }
 
 vec4 sulkanSceneReflection(vec3 worldPosition, vec3 worldNormal, vec3 reflectedRay) {
-    vec3 origin=mat3(View)*(worldPosition+worldNormal*0.06);
+    vec3 viewNormal=normalize(mat3(View)*worldNormal);
+    vec3 viewPos=mat3(View)*worldPosition;
+    vec3 origin=viewPos+viewNormal*0.06;
     vec3 direction=normalize(mat3(View)*reflectedRay);
+    vec4 clipOrigin=Projection*vec4(origin,1.0);
+    vec4 clipDir=Projection*vec4(direction,0.0);
+    float projZ2=InverseProjection[2][3];
+    float projZ3=InverseProjection[3][3];
     float previous=0.0, distance=0.15;
     float previousDelta=-1e20;
     // 极速 4~6 步光线步进，深度优化纹理单元吞吐
@@ -2786,33 +2902,32 @@ vec4 sulkanSceneReflection(vec3 worldPosition, vec3 worldNormal, vec3 reflectedR
         if(i >= steps || distance > 192.0) break;
         vec3 point=origin+direction*distance;
         vec2 screen;
-        if(!reflectionProject(point,screen)) break;
+        if(!reflectionProjectClip(clipOrigin+clipDir*distance,screen)) break;
         float depth=texture(OpaqueDepth,screen).r;
         float coarseDelta=-1e20;
         if(depth>1e-7) {
-            vec3 surface=viewPosition(screen,depth);
-            float delta=surface.z-point.z;
+            float surfaceZ=reflectionViewZ(depth,projZ2,projZ3);
+            float delta=surfaceZ-point.z;
             coarseDelta=delta;
             if(delta>=0.0 && (previousDelta<0.0 || delta<previousDelta)) {
                 float lo=previous, hi=distance;
                 // 2-step rapid binary refinement
                 for(int refine=0;refine<2;refine++) {
                     float mid=(lo+hi)*0.5;
-                    vec3 candidate=origin+direction*mid;
                     vec2 coord;
-                    if(!reflectionProject(candidate,coord)) { hi=mid; continue; }
+                    if(!reflectionProjectClip(clipOrigin+clipDir*mid,coord)) { hi=mid; continue; }
                     float d=texture(OpaqueDepth,coord).r;
-                    float error=d>1e-7?viewPosition(coord,d).z-candidate.z:-1.0;
+                    float error=d>1e-7?reflectionViewZ(d,projZ2,projZ3)-(origin.z+direction.z*mid):-1.0;
                     if(error>=0.0) hi=mid; else lo=mid;
                 }
                 point=origin+direction*hi;
-                if(!reflectionProject(point,screen)) break;
+                if(!reflectionProjectClip(clipOrigin+clipDir*hi,screen)) break;
                 depth=texture(OpaqueDepth,screen).r;
-                surface=viewPosition(screen,max(depth,1e-7));
+                vec3 surface=viewPosition(screen,max(depth,1e-7));
                 // 适度放宽厚度容差，命中率大幅提升，无需跑昂贵的 5-tap 十字修复
                 float thickness=0.25+length(surface)*0.015;
-                vec3 worldHit=mat3(InverseView)*surface;
-                if(depth>1e-7 && abs(surface.z-point.z)<thickness && dot(worldHit-worldPosition,worldNormal)>0.03 && length(worldHit-worldPosition)>0.12) {
+                vec3 viewDelta=surface-viewPos;
+                if(depth>1e-7 && abs(surface.z-point.z)<thickness && dot(viewDelta,viewNormal)>0.03 && dot(viewDelta,viewDelta)>0.0144) {
                     ivec2 size=textureSize(Opaque,0);
                     ivec2 pixel=clamp(ivec2(screen*vec2(size)),ivec2(0),size-1);
                     vec4 sampleColor=texelFetch(Opaque,pixel,0);
@@ -2832,25 +2947,26 @@ vec4 sulkanSceneReflection(vec3 worldPosition, vec3 worldNormal, vec3 reflectedR
     return vec4(0.0);
 }
 // Sky/background seen where tracing misses, or alone where tracing is skipped.
-vec3 sulkanReflectionBackground(vec3 position, vec3 direction, float skyLight, vec3 localColor, bool clouds) {
-    vec3 background=localColor*0.35;
+vec4 sulkanReflectionBackground(vec3 position, vec3 direction, float skyLight, vec3 localColor, bool clouds) {
     float skyAccess=min(smoothstep(0.02,0.65,skyLight),smoothstep(0.05,0.65,CloudOffsetAndGameTime.z));
-    if(abs(WorldTimeWeatherDimension.w)<0.5 && skyAccess>0.001) {
-        vec3 environment=sulkanSky(direction)+sulkanCelestials(direction);
-        if(clouds && direction.y > 0.01) {
-            vec3 cloudPos = sulkanCloudOrigin() + position + direction * ((cloudBottom() + 2.0 - (sulkanCloudOrigin().y + position.y)) / direction.y);
-            vec4 cField = cloudField(cloudPos);
-            vec3 cloudLit = sulkanSky(vec3(0,1,0)) * 0.65 + portLightPalette() * 0.85;
-            environment = mix(environment, cloudLit * cField.rgb, cField.a * smoothstep(0.01, 0.15, direction.y));
-        }
-        background=mix(background,pow(max(environment,vec3(0)),vec3(1.0/2.2)),skyAccess);
+    if(abs(WorldTimeWeatherDimension.w)>=0.5 || skyAccess<=0.001) return vec4(localColor,0.0);
+    vec3 background=localColor*0.35;
+    vec3 environment=sulkanSky(direction)+sulkanCelestials(direction);
+    if(clouds && direction.y > 0.01) {
+        vec3 cloudPos = sulkanCloudOrigin() + position + direction * ((cloudBottom() + 2.0 - (sulkanCloudOrigin().y + position.y)) / direction.y);
+        vec4 cField = cloudField(cloudPos);
+        vec3 cloudLit = sulkanSky(vec3(0,1,0)) * 0.65 + portLightPalette() * 0.85;
+        environment = mix(environment, cloudLit * cField.rgb, cField.a * smoothstep(0.01, 0.15, direction.y));
     }
-    return background;
+    background=mix(background,pow(max(environment,vec3(0)),vec3(1.0/2.2)),skyAccess);
+    return vec4(background,1.0);
 }
-vec3 sulkanWaterReflection(vec3 position, vec3 normal, vec3 direction, float skyLight, vec3 localColor) {
+vec4 sulkanWaterReflection(vec3 position, vec3 normal, vec3 direction, float skyLight, vec3 localColor) {
     vec4 scene=sulkanSceneReflection(position,normal,direction);
-    if(scene.a>0.999) return scene.rgb;
-    return mix(sulkanReflectionBackground(position,direction,skyLight,localColor,true),scene.rgb,scene.a);
+    if(scene.a>0.999) return vec4(scene.rgb,1.0);
+    vec4 bg=sulkanReflectionBackground(position,direction,skyLight,localColor,true);
+    if(bg.a<=0.001) return scene;
+    return vec4(mix(bg.rgb,scene.rgb,scene.a),1.0);
 }
 ```
 
@@ -3008,6 +3124,80 @@ float sulkanGroundMist(vec3 ray,float distance) {
     opticalDepth+=max(distance-192.0,0.0)*horizon*(0.00010+rain*0.0003);
     float fog=1.0-exp(-opticalDepth*ATMOSPHERE);
     return min(fog,mix(0.30,0.55,rain));
+}
+```
+
+## shaders/exposure-reduce.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+uniform sampler2D Meter;
+layout(location=0) out vec2 reduced;
+void main() {
+    ivec2 base = ivec2(floor(gl_FragCoord.xy)) * ivec2(8, 6);
+    vec2 sum = vec2(0.0);
+    for (int y = 0; y < 6; y++) {
+        for (int x = 0; x < 8; x++) {
+            sum += texelFetch(Meter, base + ivec2(x, y), 0).rg;
+        }
+    }
+    reduced = sum;
+}
+```
+
+## shaders/gi-blur.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+layout(location=0) in vec2 texCoord;
+layout(location=0) out vec4 gi;
+uniform sampler2D Source;
+void main() {
+    vec2 d = 3.0 / vec2(textureSize(Source, 0));
+    vec4 c = texture(Source, texCoord) * 0.20;
+    c += texture(Source, texCoord + vec2( d.x,  d.y)) * 0.20;
+    c += texture(Source, texCoord + vec2(-d.x,  d.y)) * 0.20;
+    c += texture(Source, texCoord + vec2( d.x, -d.y)) * 0.20;
+    c += texture(Source, texCoord + vec2(-d.x, -d.y)) * 0.20;
+    gi = c;
+}
+```
+
+## shaders/gi-seed.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+#include "shaders/surface-data.glsl"
+layout(location=0) in vec2 texCoord;
+layout(location=0) out vec4 gi;
+uniform sampler2D Scene;
+uniform usampler2D Surface;
+void main() {
+    ivec2 size = textureSize(Surface, 0);
+    ivec2 base = clamp(ivec2(texCoord * vec2(size)), ivec2(0), size - 2);
+    vec3 sumColor = vec3(0.0);
+    float sumWeight = 0.0;
+    for (int y = 0; y < 2; y++) {
+        for (int x = 0; x < 2; x++) {
+            ivec2 p = base + ivec2(x, y);
+            uvec2 s = texelFetch(Surface, p, 0).rg;
+            uint m = surfaceMaterialId(s);
+            if (m >= 9u && m <= 11u) {
+                vec3 col = toLinear(texelFetch(Scene, p, 0).rgb);
+                float maxC = max(col.r, max(col.g, col.b));
+                float minC = min(col.r, min(col.g, col.b));
+                float sat = (maxC - minC) / max(maxC, 1e-4);
+                // 过滤火把木棍等低亮度/低饱和杂色，聚焦火焰与发光核心
+                float w = smoothstep(0.18, 0.55, maxC) * (0.25 + 0.75 * sat);
+                sumColor += col * w;
+                sumWeight += w;
+            }
+        }
+    }
+    gi = vec4(sumColor * 0.25, sumWeight * 0.25);
 }
 ```
 

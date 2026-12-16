@@ -479,6 +479,18 @@
         3,
         1
       ]
+    },
+    "gi.seed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "gi.bleed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
+    },
+    "gi.blur": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
     }
   },
   "passes": [
@@ -524,6 +536,43 @@
       ]
     },
     {
+      "name": "gi-seed",
+      "fragment": "shaders/gi-seed.fsh",
+      "reads": {
+        "Scene": "$scene",
+        "Surface": "surface.data"
+      },
+      "writes": [
+        "gi.seed"
+      ]
+    },
+    {
+      "name": "gi-bleed-down",
+      "fragment": "shaders/gi-blur.fsh",
+      "reads": {
+        "Source": "gi.seed"
+      },
+      "writes": [
+        "gi.bleed"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "gi-bleed-wide",
+      "fragment": "shaders/gi-blur.fsh",
+      "reads": {
+        "Source": "gi.bleed"
+      },
+      "writes": [
+        "gi.blur"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
       "name": "atmosphere",
       "fragment": "shaders/atmosphere.fsh",
       "reads": {
@@ -535,7 +584,8 @@
         "CloudDistance": "clouds.distance",
         "Lighting": "lighting.half",
         "Surface": "surface.data",
-        "WaterReflection": "water.reflection"
+        "WaterReflection": "water.reflection",
+        "GiBleed": "gi.blur"
       },
       "writes": [
         "scene.hdr"
@@ -558,7 +608,10 @@
             "WATER_REFLECTION_STRENGTH"
           ]
         ]
-      }
+      },
+      "linearReads": [
+        "GiBleed"
+      ]
     },
     {
       "name": "bloom-seed",
