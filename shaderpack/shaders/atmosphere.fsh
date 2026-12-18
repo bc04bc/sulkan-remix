@@ -116,6 +116,8 @@ void main() {
         float daylight = sulkanDay();
         vec3 sunDirection = daylight > 0.5 ? SunDirectionAndRainBrightness.xyz : MoonDirectionAndPhase.xyz;
         float skyLight = lightL.y * lightL.y;
+        // 陡峭天光衰减（与主流光影一致），拉开洞外强光与洞内深邃暗部的反差
+        float skyAmbient = skyLight;
 
         // 1. 贴图微表面遮蔽（Micro-Occlusion）与轴向体素立体感（Voxel Axis Shading）
         float microOccl = isWater ? 1.0 : clamp(0.80 + (rawLuma - 0.35) * 0.50, 0.68, 1.18);
@@ -134,11 +136,11 @@ void main() {
             specNormal = normalize(normal - clamp(bumpOffset, vec3(-0.35), vec3(0.35)));
         }
 
-        // 3. 半球天空环境光与暖色地面反弹光（Fake GI Bounce）
-        vec3 zenithSky = mix(vec3(0.012, 0.020, 0.045), vec3(0.28, 0.46, 0.78), daylight);
-        vec3 groundBounce = portLightPalette() * vec3(0.44, 0.36, 0.25) * (0.4 + 0.6 * daylight);
-        float hemiWeight = normal.y * 0.5 + 0.5;
-        vec3 skyFill = mix(groundBounce * 0.45, zenithSky, hemiWeight) * axisShade;
+        // 3. 半球天空环境光与暖色地面反弹光（6:1 太阳/天光比，保留阴影立体感）
+        vec3 zenithSky = mix(vec3(0.008, 0.015, 0.036), vec3(0.22, 0.42, 0.78), daylight);
+        vec3 groundBounce = portLightPalette() * vec3(0.46, 0.37, 0.25) * (0.4 + 0.6 * daylight);
+        float hemiWeight = clamp(normal.y * 0.65 + 0.45, 0.0, 1.0);
+        vec3 skyFill = mix(groundBounce * 0.25, zenithSky, hemiWeight) * axisShade;
         skyFill = mix(skyFill, vec3(dot(skyFill, vec3(0.299, 0.587, 0.114))), WorldTimeWeatherDimension.y * 0.65);
 
         // 4. 级联阴影采样（利用 G-Buffer 单次执行优势，恢复所有可见像素的高精度投影）
@@ -168,19 +170,19 @@ void main() {
             float forwardScatter = forwardDot * forwardDot * forwardDot;
             float sss = (0.30 * wrapFacing + 0.70 * forwardScatter) * exposure * sunVisibility * daylight * (1.0 - WorldTimeWeatherDimension.y);
             vec3 leafGlow = pow(max(albedo, vec3(0.01)), vec3(0.75)) * portLightPalette() * (sss * 0.65);
-            lighting = vec3(0.024) + skyLight * (leafSky + direct * 0.92 + leafGlow);
+            lighting = vec3(0.012, 0.017, 0.028) + skyAmbient * (leafSky * 0.85) + skyLight * (direct * 1.35 + leafGlow);
         } else {
-            // 固体、草地与水体光照
+            // 固体、草地与水体光照：压低天光环境光、抬高直射太阳光，拉开受光面与阴影面的层次
             float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
-            vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.6) * smoothstep(0.1, 0.9, lightL.y) * 0.28;
-            lighting = vec3(0.020) + skyLight * (skyFill * 0.45 + giFill + direct * 1.08);
+            vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.55) * smoothstep(0.10, 0.90, lightL.y) * 0.30;
+            lighting = vec3(0.010, 0.015, 0.028) + skyAmbient * (skyFill * 0.34 + giFill) + skyLight * (direct * 1.55);
         }
 
         // 晴天阴影冷色调瑞利染色（消除阴影发灰，提升通透对比度）
         float shadowContrast = (1.0 - shadow) * daylight * (1.0 - WorldTimeWeatherDimension.y);
         if (isPlant) shadowContrast *= max(sunDot, 0.25);
-        lighting *= mix(vec3(1.0), vec3(0.66, 0.76, 0.92), shadowContrast * skyLight * 0.58);
+        lighting *= mix(vec3(1.0), vec3(0.62, 0.74, 0.94), shadowContrast * skyLight * 0.65);
 
         // 5. 非太阳光方向性阴影 + 彩色光源渲染 (Directional & Colored Block Lighting)
         float bl = lightL.x;
@@ -189,24 +191,25 @@ void main() {
         // 结合 SSAO 深度强化角落接触阴影（避免对 8-bit 量化方块光求导产生等高线纹路）
         float blockContactShadow = mix(1.0, light.x * light.x, 0.65);
 
-        // 基础普朗克色温 + 局部发光材质色彩注入（灵魂蓝、红石红、海晶青、紫水晶紫）
-        vec3 torchPalette = mix(vec3(1.65, 0.42, 0.10), vec3(1.85, 1.20, 0.68), bl * bl);
+        // 基础普朗克色温（远端余烬红橙 -> 近端炽热金白） + 局部发光材质色彩注入
+        vec3 torchPalette = mix(vec3(1.55, 0.26, 0.05), vec3(2.15, 1.55, 1.00), bl * bl);
         vec3 warmBlock = mix(vec3(1.0), torchPalette, clamp(LIGHT_WARMTH, 0.0, 1.5));
         if (matId >= 9u && matId <= 11u) {
             // 发光体自身及紧邻像素直接继承其贴图的纯粹色相（灵魂火把自动泛蓝光，红石泛红光！）
             vec3 chroma = albedo / max(rawLuma, 0.05);
-            warmBlock = mix(warmBlock, chroma * 1.45, 0.75);
+            warmBlock = mix(warmBlock, chroma * 1.55, 0.85);
         }
-        // 叠加全彩屏幕空间 GI 扩散（大半径低分辨率模糊 + 局部邻域增强）
+        // 叠加全彩屏幕空间 GI 扩散（提升彩色光源色相纯度，避免被橙色火把底色稀释）
         vec4 giBleed = texture(GiBleed, texCoord);
         if (giBleed.a > 1e-4) {
             vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-            float giStrength = clamp(giBleed.a * 3.5, 0.0, 1.0) * smoothstep(0.02, 0.25, bl);
-            warmBlock = mix(warmBlock, giHue * 1.65, giStrength * 0.90);
+            giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+            float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
+            warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
         }
         if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.35;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.45));
+            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.45;
+            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.55));
         }
 
         lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);
@@ -238,6 +241,13 @@ void main() {
             if (sunVisibility > 0.01) {
                 c += portLightPalette() * sulkanSunSpecular(normal, toEye, 0.14, 0.025) * sunVisibility * skyLight;
             }
+            // 洞穴/室内局部光源水面波光与菲涅尔光泽（让无阳光积水也有明显的波纹反光特征）
+            float wNv = 1.0 - max(dot(normal, toEye), 0.0);
+            float wFresnel = 0.04 + 0.96 * pow(wNv, 4.0);
+            float localGlint = pow(clamp(max(dot(reflect(-toEye, normal), vec3(0.0, 1.0, 0.0)), 0.0) * 0.65 + (1.0 - abs(normal.y - 1.0) * 4.0) * 0.35, 0.0, 1.0), 8.0);
+            float rippleSparkle = smoothstep(0.02, 0.14, length(normal.xz));
+            vec3 waterEnvLight = warmBlock * (blockLight * 0.45) + heldLight * 1.25;
+            c += waterEnvLight * (wFresnel * (0.28 + 0.72 * localGlint) * (0.45 + 0.55 * rippleSparkle));
         } else if (!isPlant) {
             c *= (1.0 - 0.22 * wet);
             float reflectance = mix(0.038, 0.22, matId == 6u ? materialWeight : 0.0);
@@ -258,14 +268,16 @@ void main() {
                 c += sulkanSky(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
             }
 
-            // 自发光方块与微光植物
+            // 自发光方块与微光植物：保留边框材质明暗，只将最亮核心推入高 HDR 触发柔和光晕
             float emission = 0.0;
-            if (matId == 9u) emission = smoothstep(0.15, 0.60, max(albedo.r, max(albedo.g, albedo.b)));
+            if (matId == 9u) emission = smoothstep(0.18, 0.70, max(albedo.r, max(albedo.g, albedo.b)));
             if (matId == 10u) emission = smoothstep(0.12, 0.5, albedo.r) * 0.8;
             if (matId == 11u) emission = smoothstep(0.08, 0.4, albedo.r - max(albedo.g, albedo.b)) * 0.9;
             if (emission > 0.0) {
+                float core = pow(emission, 1.8);
                 vec3 emissiveColor = albedo * sqrt(max(albedo, vec3(0.01)));
-                c = mix(c, emissiveColor * 0.95, clamp(emission * EMISSIVE_ACCENTS, 0.0, 0.95));
+                c = mix(c, emissiveColor * 1.15, clamp(core * 0.55 * EMISSIVE_ACCENTS, 0.0, 0.65));
+                c += emissiveColor * (core * 2.2 * EMISSIVE_ACCENTS);
             }
         }
     }
@@ -321,6 +333,15 @@ void main() {
                 vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
                 c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
             }
+            // 洞穴/阴影深处轻量级空气深度雾（已关闭，便于对比无体积雾效果）
+            /*
+            float caveFactor = (1.0 - skyAccess) * smoothstep(16.0, 85.0, distance);
+            if (caveFactor > 0.002) {
+                float caveFog = (1.0 - exp(-max(distance - 16.0, 0.0) * 0.009)) * 0.16 * caveFactor;
+                vec3 caveMistColor = vec3(0.010, 0.016, 0.028);
+                c = mix(c, caveMistColor, caveFog);
+            }
+            */
         }
         c = c * (1.0 - cloud.a) + cloud.rgb;
         c += portLightPalette() * light.y * SUN_SHAFTS * 0.8;

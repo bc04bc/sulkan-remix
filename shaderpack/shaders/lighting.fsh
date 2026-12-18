@@ -93,11 +93,11 @@ void main() {
             visibility *= exp(-cloudDepth);
 #endif
             float airDensity = exp(clamp((72.0 - world.y) * 0.018, -8.0, 3.0));
-            shafts += visibility * airDensity * exp(-distance * 0.012) * stepLength * 0.006;
+            shafts += visibility * airDensity * exp(-distance * 0.012) * stepLength * 0.0075;
         }
         float fDot = max(dot(ray, sun), 0.0);
-        float f2 = fDot * fDot; float f4 = f2 * f2; float f8 = f4 * f4;
-        float forward = 0.08 + 0.92 * f8;
+        float f2 = fDot * fDot; float f4 = f2 * f2;
+        float forward = 0.11 + 0.89 * (f4 * fDot);
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif

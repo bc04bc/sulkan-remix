@@ -66,8 +66,11 @@ void main() {
         vec2 screenUv = gl_FragCoord.xy * ViewSizeAndInverse.zw;
         vec2 worldXZ = relativePosition.xz + mod(CameraPositionHighAndFogType.xz, vec2(4096.0)) + CameraPositionLowAndFarPlane.xz;
         float t = TimeDeltaFrame.x * 0.25;
-        vec2 wave = vec2(cos(dot(worldXZ, vec2(2.2, 1.24)) + t * 1.2), sin(dot(worldXZ, vec2(-1.12, 2.48)) - t * 0.9));
-        vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0008, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
+        // 双层交叉波纹：主长波 + 细碎高频涟漪，明显提升水面法线起伏与辨识度（纯 ALU，0 额外采样）
+        vec2 wave1 = vec2(cos(dot(worldXZ, vec2(2.2, 1.24)) + t * 1.25), sin(dot(worldXZ, vec2(-1.12, 2.48)) - t * 0.95));
+        vec2 wave2 = vec2(sin(dot(worldXZ, vec2(-3.8, 2.9)) + t * 1.85), cos(dot(worldXZ, vec2(3.1, -4.1)) - t * 1.65));
+        vec2 wave = wave1 * 0.65 + wave2 * 0.35;
+        vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0020, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
         vec2 projScale = vec2(InverseProjection[0][0], InverseProjection[1][1]);
         vec2 projDepth = vec2(InverseProjection[2][2], InverseProjection[3][2]);
         vec2 projW = vec2(InverseProjection[2][3], InverseProjection[3][3]);
@@ -90,8 +93,13 @@ void main() {
             vec3 waterTint = mix(vec3(0.035, 0.21, 0.28), tint.rgb * vec3(0.2, 0.65, 0.75), 0.25);
             // 注意：因为 G-Buffer 中的 bg.rgb 尚未打光，这里保持纯 Albedo 传输，统一交由 atmosphere.fsh 进行物理打光与高光合成！
             vec3 trans = toLinear(bg.rgb) * absorption + toLinear(waterTint) * (1.0 - absorption);
+            // 岸边浅水接触线/微泡沫（复用已有 thickness，0 额外采样）：清晰勾勒积水与岸边轮廓
+            float rippleCrest = clamp(dot(wave2, vec2(0.5, 0.5)) * 0.5 + 0.5, 0.0, 1.0);
+            float shoreFoam = (1.0 - smoothstep(0.02, 0.34, thickness)) * smoothstep(0.0, 0.03, thickness);
+            shoreFoam *= mix(0.45, 1.0, rippleCrest);
+            trans = mix(trans, toLinear(vec3(0.72, 0.84, 0.90)), shoreFoam * 0.38);
             base.rgb = pow(max(trans, vec3(0.0)), vec3(1.0/2.2));
-            geomNormal = normalize(geomNormal + vec3(wave.x, 0.0, wave.y) * (0.018 * WATER_WAVES));
+            geomNormal = normalize(geomNormal + vec3(wave.x, 0.0, wave.y) * (0.062 * WATER_WAVES));
         }
     }
 #endif

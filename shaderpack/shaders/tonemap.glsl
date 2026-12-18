@@ -1,7 +1,7 @@
 // Sulkan Realistic tone mapping and color response.
 // Native adaptation defines helpers locally and fixes reversed smoothstep edges.
 #define TM_WHITE_PATH 1.0
-#define TM_DARK_DESATURATION 0.25
+#define TM_DARK_DESATURATION 0.08
 #define T_VIBRANCE 1.0
 float GetLuminance(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float max0(float x) { return max(0.0, x); }

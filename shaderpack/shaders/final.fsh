@@ -9,82 +9,165 @@ uniform sampler2D Exposure;
 #endif
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
 uniform sampler2D Bloom;
-uniform sampler2D Wide;
 #endif
 
-// 优化版感知亮度计算：先做标量点积再开 1 次标量根号，省去每次调用的 2 条 v_sqrt_f32 指令！
-float aaLuma(vec3 c) {
-    return sqrt(clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 16.0));
+// 感知亮度（LDR 空间下直接按 Rec.601 权重计算，FXAA 3.11 标准输入）
+float fxaaLuma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
 }
 
-vec3 antialiasAndSharpen(vec2 uv) {
-    vec3 center = texture(Source, uv).rgb;
+// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（复用中心 Bloom 与曝光，避免边缘搜索重复采样）
+vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
+    vec3 c = max(rawHdr, vec3(0.0));
+#if _SULKAN_ENABLED_BLOOM_STRENGTH
+    c += centerBloom * (1.0 / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)) * 0.5));
+#endif
+    c *= expScale;
+    DoCompTonemap(c);
+    return clamp(c, 0.0, 1.0);
+}
+
+// FXAA 3.11 Quality（Tonemap 后置 LDR 空间 + 12 步长边端点搜索）
+vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
+    vec3 rawM = texture(Source, uv).rgb;
+    vec3 rgbM = toLdrSample(rawM, centerBloom, expScale);
 #if ANTIALIASING == 1
     vec2 pixel = 1.0 / vec2(textureSize(Source, 0));
-    
-    vec3 n = texture(Source, uv + vec2( 0.0, -pixel.y)).rgb;
-    vec3 s = texture(Source, uv + vec2( 0.0,  pixel.y)).rgb;
-    vec3 w = texture(Source, uv + vec2(-pixel.x,  0.0)).rgb;
-    vec3 e = texture(Source, uv + vec2( pixel.x,  0.0)).rgb;
-    
-    float lM = aaLuma(center);
-    float lN = aaLuma(n), lS = aaLuma(s), lW = aaLuma(w), lE = aaLuma(e);
-    float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
-    float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
-    float range = lMax - lMin;
-    
-    float threshold = max(0.03, lMax * 0.10);
-    vec3 crossMean = (n + s + w + e) * 0.25;
-    float edgeFactor = smoothstep(threshold * 0.65, threshold * 1.35, range);
 
-    // 平坦区域微锐化，随边缘强度平滑淡出，彻底消除阈值跳变闪烁
-    float sharpenMask = smoothstep(0.005, 0.015, range) * (1.0 - edgeFactor);
-    vec3 sharpened = max(center + (center - crossMean) * (0.16 * sharpenMask), vec3(0.0));
-    if (edgeFactor <= 0.001) return sharpened;
+    // 1. 十字 4 邻域采样并计算局部对比度
+    float lumaM = fxaaLuma(rgbM);
+    float lumaN = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaS = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, centerBloom, expScale));
+    float lumaE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, centerBloom, expScale));
 
-    float lNW = aaLuma(texture(Source, uv + vec2(-0.5, -0.5) * pixel).rgb);
-    float lNE = aaLuma(texture(Source, uv + vec2( 0.5, -0.5) * pixel).rgb);
-    float lSW = aaLuma(texture(Source, uv + vec2(-0.5,  0.5) * pixel).rgb);
-    float lSE = aaLuma(texture(Source, uv + vec2( 0.5,  0.5) * pixel).rgb);
-    
-    vec2 dir = vec2(
-        -((lNW + lNE) - (lSW + lSE)),
-         ((lNW + lSW) - (lNE + lSE))
-    );
-    float dirReduce = max((lN + lS + lW + lE) * 0.03125, 0.00390625);
-    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-    dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * pixel;
-    
-    vec3 s0 = max(texture(Source, uv + dir * (1.0/3.0 - 0.5)).rgb, vec3(0.0));
-    vec3 s1 = max(texture(Source, uv + dir * (2.0/3.0 - 0.5)).rgb, vec3(0.0));
-    vec3 rgbA = 0.5 * (s0 + s1);
-    
-    vec3 s2 = max(texture(Source, uv + dir * -0.5).rgb, vec3(0.0));
-    vec3 s3 = max(texture(Source, uv + dir *  0.5).rgb, vec3(0.0));
-    vec3 rgbB = rgbA * 0.5 + 0.25 * (s2 + s3);
-    
-    float lB = aaLuma(rgbB);
-    vec3 resolved = (lB < lMin || lB > lMax) ? rgbA : rgbB;
-    
-    float subpix = clamp(abs(((lN + lS + lW + lE) * 0.25) - lM) / max(range, 1e-4), 0.0, 1.0);
-    subpix = subpix * subpix * (3.0 - 2.0 * subpix);
-    vec3 aa = mix(resolved, crossMean, subpix * 0.55);
-    return mix(sharpened, aa, edgeFactor);
+    float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaW, lumaE)));
+    float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaW, lumaE)));
+    float range = rangeMax - rangeMin;
+
+    // 更敏感的暗部/中灰边缘阈值，专治方块轮廓锯齿
+    const float EDGE_THRESHOLD_MIN = 0.0312;
+    const float EDGE_THRESHOLD = 0.0833;
+    if (range < max(EDGE_THRESHOLD_MIN, rangeMax * EDGE_THRESHOLD)) {
+        return rgbM;
+    }
+
+    // 2. 对角 4 邻域采样
+    float lumaNW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaNE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaSW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaSE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+
+    // 3. 亚像素抗锯齿权重（克制模糊，保留贴图细节）
+    float lumaNS = lumaN + lumaS;
+    float lumaWE = lumaW + lumaE;
+    float lumaNWC = lumaNW + lumaSW;
+    float lumaNEC = lumaNE + lumaSE;
+    float lumaNWS = lumaNW + lumaNE;
+    float lumaSWS = lumaSW + lumaSE;
+
+    float subpixA = (lumaNS + lumaWE) * 2.0 + (lumaNWS + lumaSWS);
+    float subpixB = clamp(abs(subpixA * (1.0 / 12.0) - lumaM) / max(range, 1e-4), 0.0, 1.0);
+    float subpixC = (-2.0 * subpixB + 3.0) * subpixB * subpixB;
+    const float SUBPIX_QUALITY = 0.50;
+    float subpixOffset = subpixC * subpixC * SUBPIX_QUALITY;
+
+    // 4. 判定边缘方向（水平 vs 垂直）
+    float edgeH = abs(-2.0 * lumaW + lumaNWC) + abs(-2.0 * lumaM + lumaNS) * 2.0 + abs(-2.0 * lumaE + lumaNEC);
+    float edgeV = abs(-2.0 * lumaN + lumaNWS) + abs(-2.0 * lumaM + lumaWE) * 2.0 + abs(-2.0 * lumaS + lumaSWS);
+    bool isHorizontal = (edgeH >= edgeV);
+
+    float luma1 = isHorizontal ? lumaN : lumaW;
+    float luma2 = isHorizontal ? lumaS : lumaE;
+    float gradient1 = luma1 - lumaM;
+    float gradient2 = luma2 - lumaM;
+    bool is1Steepest = abs(gradient1) >= abs(gradient2);
+    float gradientScaled = 0.25 * max(abs(gradient1), abs(gradient2));
+
+    float stepLength = isHorizontal ? pixel.y : pixel.x;
+    float lumaLocalAvg = 0.0;
+    if (is1Steepest) {
+        stepLength = -stepLength;
+        lumaLocalAvg = 0.5 * (luma1 + lumaM);
+    } else {
+        lumaLocalAvg = 0.5 * (luma2 + lumaM);
+    }
+
+    vec2 currentUv = uv;
+    if (isHorizontal) {
+        currentUv.y += stepLength * 0.5;
+    } else {
+        currentUv.x += stepLength * 0.5;
+    }
+
+    // 5. 沿边缘切线双向搜索端点（FXAA 3.11 Quality 步进序列）
+    vec2 offset = isHorizontal ? vec2(pixel.x, 0.0) : vec2(0.0, pixel.y);
+    vec2 uv1 = currentUv - offset;
+    vec2 uv2 = currentUv + offset;
+
+    float lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    float lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    bool reached1 = abs(lumaEnd1) >= gradientScaled;
+    bool reached2 = abs(lumaEnd2) >= gradientScaled;
+    bool reachedBoth = reached1 && reached2;
+
+    if (!reached1) uv1 -= offset;
+    if (!reached2) uv2 += offset;
+
+    if (!reachedBoth) {
+        const float QUALITY[11] = float[11](1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+        for (int i = 0; i < 11; i++) {
+            float q = QUALITY[i];
+            if (!reached1) {
+                lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                reached1 = abs(lumaEnd1) >= gradientScaled;
+            }
+            if (!reached2) {
+                lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                reached2 = abs(lumaEnd2) >= gradientScaled;
+            }
+            if (reached1 && reached2) break;
+            if (!reached1) uv1 -= offset * q;
+            if (!reached2) uv2 += offset * q;
+        }
+    }
+
+    // 6. 计算到最近端点的距离与最终混合偏移
+    float distance1 = isHorizontal ? (uv.x - uv1.x) : (uv.y - uv1.y);
+    float distance2 = isHorizontal ? (uv2.x - uv.x) : (uv2.y - uv.y);
+    bool isDirection1 = distance1 < distance2;
+    float distanceFinal = min(distance1, distance2);
+    float edgeThickness = distance1 + distance2;
+
+    float pixelOffset = -distanceFinal / max(edgeThickness, 1e-6) + 0.5;
+    bool isLumaCenterSmaller = lumaM < lumaLocalAvg;
+    bool correctVariation = ((isDirection1 ? lumaEnd1 : lumaEnd2) < 0.0) != isLumaCenterSmaller;
+    float finalOffset = correctVariation ? pixelOffset : 0.0;
+    finalOffset = max(finalOffset, subpixOffset);
+
+    vec2 finalUv = uv;
+    if (isHorizontal) {
+        finalUv.y += finalOffset * stepLength;
+    } else {
+        finalUv.x += finalOffset * stepLength;
+    }
+
+    return toLdrSample(texture(Source, finalUv).rgb, centerBloom, expScale);
 #else
-    return center;
+    return rgbM;
 #endif
 }
 
 void main() {
-    vec3 c = antialiasAndSharpen(texCoord);
+    vec3 centerBloom = vec3(0.0);
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
-    vec3 bloom = BLOOM_STRENGTH * (texture(Bloom,texCoord).rgb * 0.65 + texture(Wide,texCoord).rgb * 0.35);
-    c += bloom * (1.0 / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)) * 0.5));
+    centerBloom = BLOOM_STRENGTH * texture(Bloom, texCoord).rgb;
 #endif
+    float expScale = 1.0;
 #if AUTO_EXPOSURE == 1
-    c *= texelFetch(Exposure, ivec2(0), 0).r;
+    expScale = texelFetch(Exposure, ivec2(0), 0).r;
 #endif
-    DoCompTonemap(c);
+    vec3 c = fxaa311Quality(texCoord, centerBloom, expScale);
     float luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float day = smoothstep(-0.14, 0.12, SunDirectionAndRainBrightness.y);
     float overworld = 1.0 - step(0.5, abs(WorldTimeWeatherDimension.w));

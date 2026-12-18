@@ -218,12 +218,46 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
 #else
 	vec2 texel = sulkanShadowTexel(cascade);
-	// 2-Tap 旋转泊松盘（Rotated Poisson）：利用 IGN 抖动打散阶梯状阴影锯齿，采样减少一半且边缘更柔和
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-	vec2 rot = vec2(cos(angle), sin(angle)) * texel * 0.75;
-	float s0 = sulkanShadowBilinearVisibilityFlat(cascade, uv + rot, compareDepth);
-	float s1 = sulkanShadowBilinearVisibilityFlat(cascade, uv - rot, compareDepth);
-	return (s0 + s1) * 0.5;
+	float ca = cos(angle), sa = sin(angle);
+	mat2 rot = mat2(ca, -sa, sa, ca);
+
+	// 1. PCSS 遮挡物深度搜索（4-Tap 旋转泊松盘）
+	const vec2 poisson4[4] = vec2[4](
+		vec2(-0.7071,  0.7071),
+		vec2( 0.7071,  0.7071),
+		vec2( 0.7071, -0.7071),
+		vec2(-0.7071, -0.7071)
+	);
+	float searchRadius = texel.x * 3.0;
+	float blockerSum = 0.0;
+	float blockerCount = 0.0;
+	for (int i = 0; i < 4; i++) {
+		float d = sulkanShadowDepth(cascade, uv + (rot * poisson4[i]) * searchRadius);
+		if (d < compareDepth) {
+			blockerSum += d;
+			blockerCount += 1.0;
+		}
+	}
+	// 无遮挡直接返回受光，省去后续 PCF 采样
+	if (blockerCount < 0.5) {
+		return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+	}
+
+	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
+	float avgBlocker = blockerSum / blockerCount;
+	float depthRange = max(CascadeParams[cascade].w, 1.0);
+	float penumbraWorld = max(compareDepth - avgBlocker, 0.0) * depthRange * 0.06;
+	float texelWorld = max(CascadeParams[cascade].x, 0.0001);
+	float filterTexels = clamp(penumbraWorld / texelWorld, 0.5, 3.0);
+	vec2 pcfRadius = texel * filterTexels;
+
+	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
+	float sum = 0.0;
+	for (int i = 0; i < 4; i++) {
+		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, compareDepth);
+	}
+	return sum * 0.25;
 #endif
 }
 
@@ -304,7 +338,16 @@ float sulkanCastShadowVisibility(vec3 position, vec3 normal, bool grassReceiver)
 		float coverage = 1.0 - smoothstep(fadeStart, CascadeParams[last].z, cameraDistance);
 		return mix(1.0, currentVisibility, coverage);
 	}
-	// 移除交界处双级联重复采样，节约一半级联交界区算力并消除远处伪影
+	// 级联交界处平滑过渡（外侧 12% 区域混合下一级联，缓解走动时阴影突然跳变）
+	float cascadeEnd = CascadeParams[current].z;
+	float blendStart = mix(CascadeParams[current].y, cascadeEnd, 0.88);
+	if (cameraDistance > blendStart && current < last) {
+		float nextVisibility = sulkanCascadeSample(current + 1, position, normal, grassReceiver);
+		if (nextVisibility >= 0.0) {
+			float t = smoothstep(blendStart, cascadeEnd, cameraDistance);
+			return mix(currentVisibility, nextVisibility, t);
+		}
+	}
 	return currentVisibility;
 }
 

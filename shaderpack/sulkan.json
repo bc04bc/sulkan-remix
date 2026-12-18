@@ -193,7 +193,7 @@
     },
     "VEGETATION_WIND": {
       "label": "Vegetation wind strength",
-      "default": 1,
+      "default": 0,
       "values": [
         0,
         0.5,
@@ -421,17 +421,49 @@
     "scene.hdr": {
       "format": "RGBA16_FLOAT"
     },
-    "bloom.seed": {
+    "bloom.l1": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.5
+    },
+    "bloom.l2": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
     },
-    "bloom.soft": {
+    "bloom.l3": {
       "format": "RGBA16_FLOAT",
-      "scale": 0.25
+      "scale": 0.125
     },
-    "bloom.wide": {
+    "bloom.l4": {
       "format": "RGBA16_FLOAT",
       "scale": 0.0625
+    },
+    "bloom.l5": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.03125
+    },
+    "bloom.l6": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.015625
+    },
+    "bloom.u5": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.03125
+    },
+    "bloom.u4": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.0625
+    },
+    "bloom.u3": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
+    },
+    "bloom.u2": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "bloom.u1": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.5
     },
     "display": {
       "format": "RGBA8_UNORM"
@@ -620,36 +652,150 @@
         "Source": "scene.hdr"
       },
       "writes": [
-        "bloom.seed"
+        "bloom.l1"
       ],
       "linearReads": [
         "Source"
       ]
     },
     {
-      "name": "bloom-soft",
-      "fragment": "shaders/blur-y.fsh",
+      "name": "bloom-down-2",
+      "fragment": "shaders/bloom-down.fsh",
       "reads": {
-        "Source": "bloom.seed"
+        "Source": "bloom.l1"
       },
       "writes": [
-        "bloom.soft"
+        "bloom.l2"
       ],
       "linearReads": [
         "Source"
       ]
     },
     {
-      "name": "bloom-wide",
-      "fragment": "shaders/bloom-wide.fsh",
+      "name": "bloom-down-3",
+      "fragment": "shaders/bloom-down.fsh",
       "reads": {
-        "Source": "bloom.soft"
+        "Source": "bloom.l2"
       },
       "writes": [
-        "bloom.wide"
+        "bloom.l3"
       ],
       "linearReads": [
         "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-4",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l3"
+      },
+      "writes": [
+        "bloom.l4"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-5",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l4"
+      },
+      "writes": [
+        "bloom.l5"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-6",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l5"
+      },
+      "writes": [
+        "bloom.l6"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-up-5",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.l6",
+        "High": "bloom.l5"
+      },
+      "writes": [
+        "bloom.u5"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-4",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u5",
+        "High": "bloom.l4"
+      },
+      "writes": [
+        "bloom.u4"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-3",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u4",
+        "High": "bloom.l3"
+      },
+      "writes": [
+        "bloom.u3"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-2",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u3",
+        "High": "bloom.l2"
+      },
+      "writes": [
+        "bloom.u2"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-1",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u2",
+        "High": "bloom.l1"
+      },
+      "writes": [
+        "bloom.u1"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
       ]
     },
     {
@@ -690,8 +836,7 @@
       "fragment": "shaders/final.fsh",
       "reads": {
         "Source": "scene.hdr",
-        "Bloom": "bloom.soft",
-        "Wide": "bloom.wide",
+        "Bloom": "bloom.u1",
         "Exposure": "exposure.adapted"
       },
       "writes": [
@@ -699,14 +844,10 @@
       ],
       "linearReads": [
         "Source",
-        "Bloom",
-        "Wide"
+        "Bloom"
       ],
       "readConditions": {
         "Bloom": [
-          "BLOOM_STRENGTH"
-        ],
-        "Wide": [
           "BLOOM_STRENGTH"
         ],
         "Exposure": [

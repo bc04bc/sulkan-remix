@@ -41,6 +41,8 @@
 - [shaders/cloud-field.glsl](#shaderscloudfieldglsl)
 - [shaders/cloud-volume.glsl](#shaderscloudvolumeglsl)
 - [shaders/ground-mist.glsl](#shadersgroundmistglsl)
+- [shaders/bloom-down.fsh](#shadersbloomdownfsh)
+- [shaders/bloom-up.fsh](#shadersbloomupfsh)
 - [shaders/exposure-reduce.fsh](#shadersexposurereducefsh)
 - [shaders/gi-blur.fsh](#shadersgiblurfsh)
 - [shaders/gi-seed.fsh](#shadersgiseedfsh)
@@ -245,7 +247,7 @@
     },
     "VEGETATION_WIND": {
       "label": "Vegetation wind strength",
-      "default": 1,
+      "default": 0,
       "values": [
         0,
         0.5,
@@ -473,17 +475,49 @@
     "scene.hdr": {
       "format": "RGBA16_FLOAT"
     },
-    "bloom.seed": {
+    "bloom.l1": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.5
+    },
+    "bloom.l2": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
     },
-    "bloom.soft": {
+    "bloom.l3": {
       "format": "RGBA16_FLOAT",
-      "scale": 0.25
+      "scale": 0.125
     },
-    "bloom.wide": {
+    "bloom.l4": {
       "format": "RGBA16_FLOAT",
       "scale": 0.0625
+    },
+    "bloom.l5": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.03125
+    },
+    "bloom.l6": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.015625
+    },
+    "bloom.u5": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.03125
+    },
+    "bloom.u4": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.0625
+    },
+    "bloom.u3": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125
+    },
+    "bloom.u2": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "bloom.u1": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.5
     },
     "display": {
       "format": "RGBA8_UNORM"
@@ -672,36 +706,150 @@
         "Source": "scene.hdr"
       },
       "writes": [
-        "bloom.seed"
+        "bloom.l1"
       ],
       "linearReads": [
         "Source"
       ]
     },
     {
-      "name": "bloom-soft",
-      "fragment": "shaders/blur-y.fsh",
+      "name": "bloom-down-2",
+      "fragment": "shaders/bloom-down.fsh",
       "reads": {
-        "Source": "bloom.seed"
+        "Source": "bloom.l1"
       },
       "writes": [
-        "bloom.soft"
+        "bloom.l2"
       ],
       "linearReads": [
         "Source"
       ]
     },
     {
-      "name": "bloom-wide",
-      "fragment": "shaders/bloom-wide.fsh",
+      "name": "bloom-down-3",
+      "fragment": "shaders/bloom-down.fsh",
       "reads": {
-        "Source": "bloom.soft"
+        "Source": "bloom.l2"
       },
       "writes": [
-        "bloom.wide"
+        "bloom.l3"
       ],
       "linearReads": [
         "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-4",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l3"
+      },
+      "writes": [
+        "bloom.l4"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-5",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l4"
+      },
+      "writes": [
+        "bloom.l5"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-down-6",
+      "fragment": "shaders/bloom-down.fsh",
+      "reads": {
+        "Source": "bloom.l5"
+      },
+      "writes": [
+        "bloom.l6"
+      ],
+      "linearReads": [
+        "Source"
+      ]
+    },
+    {
+      "name": "bloom-up-5",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.l6",
+        "High": "bloom.l5"
+      },
+      "writes": [
+        "bloom.u5"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-4",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u5",
+        "High": "bloom.l4"
+      },
+      "writes": [
+        "bloom.u4"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-3",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u4",
+        "High": "bloom.l3"
+      },
+      "writes": [
+        "bloom.u3"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-2",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u3",
+        "High": "bloom.l2"
+      },
+      "writes": [
+        "bloom.u2"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
+      ]
+    },
+    {
+      "name": "bloom-up-1",
+      "fragment": "shaders/bloom-up.fsh",
+      "reads": {
+        "Low": "bloom.u2",
+        "High": "bloom.l1"
+      },
+      "writes": [
+        "bloom.u1"
+      ],
+      "linearReads": [
+        "Low",
+        "High"
       ]
     },
     {
@@ -742,8 +890,7 @@
       "fragment": "shaders/final.fsh",
       "reads": {
         "Source": "scene.hdr",
-        "Bloom": "bloom.soft",
-        "Wide": "bloom.wide",
+        "Bloom": "bloom.u1",
         "Exposure": "exposure.adapted"
       },
       "writes": [
@@ -751,14 +898,10 @@
       ],
       "linearReads": [
         "Source",
-        "Bloom",
-        "Wide"
+        "Bloom"
       ],
       "readConditions": {
         "Bloom": [
-          "BLOOM_STRENGTH"
-        ],
-        "Wide": [
           "BLOOM_STRENGTH"
         ],
         "Exposure": [
@@ -895,8 +1038,11 @@ void main() {
         vec2 screenUv = gl_FragCoord.xy * ViewSizeAndInverse.zw;
         vec2 worldXZ = relativePosition.xz + mod(CameraPositionHighAndFogType.xz, vec2(4096.0)) + CameraPositionLowAndFarPlane.xz;
         float t = TimeDeltaFrame.x * 0.25;
-        vec2 wave = vec2(cos(dot(worldXZ, vec2(2.2, 1.24)) + t * 1.2), sin(dot(worldXZ, vec2(-1.12, 2.48)) - t * 0.9));
-        vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0008, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
+        // 双层交叉波纹：主长波 + 细碎高频涟漪，明显提升水面法线起伏与辨识度（纯 ALU，0 额外采样）
+        vec2 wave1 = vec2(cos(dot(worldXZ, vec2(2.2, 1.24)) + t * 1.25), sin(dot(worldXZ, vec2(-1.12, 2.48)) - t * 0.95));
+        vec2 wave2 = vec2(sin(dot(worldXZ, vec2(-3.8, 2.9)) + t * 1.85), cos(dot(worldXZ, vec2(3.1, -4.1)) - t * 1.65));
+        vec2 wave = wave1 * 0.65 + wave2 * 0.35;
+        vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0020, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
         vec2 projScale = vec2(InverseProjection[0][0], InverseProjection[1][1]);
         vec2 projDepth = vec2(InverseProjection[2][2], InverseProjection[3][2]);
         vec2 projW = vec2(InverseProjection[2][3], InverseProjection[3][3]);
@@ -919,8 +1065,13 @@ void main() {
             vec3 waterTint = mix(vec3(0.035, 0.21, 0.28), tint.rgb * vec3(0.2, 0.65, 0.75), 0.25);
             // 注意：因为 G-Buffer 中的 bg.rgb 尚未打光，这里保持纯 Albedo 传输，统一交由 atmosphere.fsh 进行物理打光与高光合成！
             vec3 trans = toLinear(bg.rgb) * absorption + toLinear(waterTint) * (1.0 - absorption);
+            // 岸边浅水接触线/微泡沫（复用已有 thickness，0 额外采样）：清晰勾勒积水与岸边轮廓
+            float rippleCrest = clamp(dot(wave2, vec2(0.5, 0.5)) * 0.5 + 0.5, 0.0, 1.0);
+            float shoreFoam = (1.0 - smoothstep(0.02, 0.34, thickness)) * smoothstep(0.0, 0.03, thickness);
+            shoreFoam *= mix(0.45, 1.0, rippleCrest);
+            trans = mix(trans, toLinear(vec3(0.72, 0.84, 0.90)), shoreFoam * 0.38);
             base.rgb = pow(max(trans, vec3(0.0)), vec3(1.0/2.2));
-            geomNormal = normalize(geomNormal + vec3(wave.x, 0.0, wave.y) * (0.018 * WATER_WAVES));
+            geomNormal = normalize(geomNormal + vec3(wave.x, 0.0, wave.y) * (0.062 * WATER_WAVES));
         }
     }
 #endif
@@ -1035,11 +1186,11 @@ void main() {
             visibility *= exp(-cloudDepth);
 #endif
             float airDensity = exp(clamp((72.0 - world.y) * 0.018, -8.0, 3.0));
-            shafts += visibility * airDensity * exp(-distance * 0.012) * stepLength * 0.006;
+            shafts += visibility * airDensity * exp(-distance * 0.012) * stepLength * 0.0075;
         }
         float fDot = max(dot(ray, sun), 0.0);
-        float f2 = fDot * fDot; float f4 = f2 * f2; float f8 = f4 * f4;
-        float forward = 0.08 + 0.92 * f8;
+        float f2 = fDot * fDot; float f4 = f2 * f2;
+        float forward = 0.11 + 0.89 * (f4 * fDot);
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif
@@ -1229,6 +1380,8 @@ void main() {
         float daylight = sulkanDay();
         vec3 sunDirection = daylight > 0.5 ? SunDirectionAndRainBrightness.xyz : MoonDirectionAndPhase.xyz;
         float skyLight = lightL.y * lightL.y;
+        // 陡峭天光衰减（与主流光影一致），拉开洞外强光与洞内深邃暗部的反差
+        float skyAmbient = skyLight;
 
         // 1. 贴图微表面遮蔽（Micro-Occlusion）与轴向体素立体感（Voxel Axis Shading）
         float microOccl = isWater ? 1.0 : clamp(0.80 + (rawLuma - 0.35) * 0.50, 0.68, 1.18);
@@ -1247,11 +1400,11 @@ void main() {
             specNormal = normalize(normal - clamp(bumpOffset, vec3(-0.35), vec3(0.35)));
         }
 
-        // 3. 半球天空环境光与暖色地面反弹光（Fake GI Bounce）
-        vec3 zenithSky = mix(vec3(0.012, 0.020, 0.045), vec3(0.28, 0.46, 0.78), daylight);
-        vec3 groundBounce = portLightPalette() * vec3(0.44, 0.36, 0.25) * (0.4 + 0.6 * daylight);
-        float hemiWeight = normal.y * 0.5 + 0.5;
-        vec3 skyFill = mix(groundBounce * 0.45, zenithSky, hemiWeight) * axisShade;
+        // 3. 半球天空环境光与暖色地面反弹光（6:1 太阳/天光比，保留阴影立体感）
+        vec3 zenithSky = mix(vec3(0.008, 0.015, 0.036), vec3(0.22, 0.42, 0.78), daylight);
+        vec3 groundBounce = portLightPalette() * vec3(0.46, 0.37, 0.25) * (0.4 + 0.6 * daylight);
+        float hemiWeight = clamp(normal.y * 0.65 + 0.45, 0.0, 1.0);
+        vec3 skyFill = mix(groundBounce * 0.25, zenithSky, hemiWeight) * axisShade;
         skyFill = mix(skyFill, vec3(dot(skyFill, vec3(0.299, 0.587, 0.114))), WorldTimeWeatherDimension.y * 0.65);
 
         // 4. 级联阴影采样（利用 G-Buffer 单次执行优势，恢复所有可见像素的高精度投影）
@@ -1281,19 +1434,19 @@ void main() {
             float forwardScatter = forwardDot * forwardDot * forwardDot;
             float sss = (0.30 * wrapFacing + 0.70 * forwardScatter) * exposure * sunVisibility * daylight * (1.0 - WorldTimeWeatherDimension.y);
             vec3 leafGlow = pow(max(albedo, vec3(0.01)), vec3(0.75)) * portLightPalette() * (sss * 0.65);
-            lighting = vec3(0.024) + skyLight * (leafSky + direct * 0.92 + leafGlow);
+            lighting = vec3(0.012, 0.017, 0.028) + skyAmbient * (leafSky * 0.85) + skyLight * (direct * 1.35 + leafGlow);
         } else {
-            // 固体、草地与水体光照
+            // 固体、草地与水体光照：压低天光环境光、抬高直射太阳光，拉开受光面与阴影面的层次
             float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
-            vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.6) * smoothstep(0.1, 0.9, lightL.y) * 0.28;
-            lighting = vec3(0.020) + skyLight * (skyFill * 0.45 + giFill + direct * 1.08);
+            vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.55) * smoothstep(0.10, 0.90, lightL.y) * 0.30;
+            lighting = vec3(0.010, 0.015, 0.028) + skyAmbient * (skyFill * 0.34 + giFill) + skyLight * (direct * 1.55);
         }
 
         // 晴天阴影冷色调瑞利染色（消除阴影发灰，提升通透对比度）
         float shadowContrast = (1.0 - shadow) * daylight * (1.0 - WorldTimeWeatherDimension.y);
         if (isPlant) shadowContrast *= max(sunDot, 0.25);
-        lighting *= mix(vec3(1.0), vec3(0.66, 0.76, 0.92), shadowContrast * skyLight * 0.58);
+        lighting *= mix(vec3(1.0), vec3(0.62, 0.74, 0.94), shadowContrast * skyLight * 0.65);
 
         // 5. 非太阳光方向性阴影 + 彩色光源渲染 (Directional & Colored Block Lighting)
         float bl = lightL.x;
@@ -1302,24 +1455,25 @@ void main() {
         // 结合 SSAO 深度强化角落接触阴影（避免对 8-bit 量化方块光求导产生等高线纹路）
         float blockContactShadow = mix(1.0, light.x * light.x, 0.65);
 
-        // 基础普朗克色温 + 局部发光材质色彩注入（灵魂蓝、红石红、海晶青、紫水晶紫）
-        vec3 torchPalette = mix(vec3(1.65, 0.42, 0.10), vec3(1.85, 1.20, 0.68), bl * bl);
+        // 基础普朗克色温（远端余烬红橙 -> 近端炽热金白） + 局部发光材质色彩注入
+        vec3 torchPalette = mix(vec3(1.55, 0.26, 0.05), vec3(2.15, 1.55, 1.00), bl * bl);
         vec3 warmBlock = mix(vec3(1.0), torchPalette, clamp(LIGHT_WARMTH, 0.0, 1.5));
         if (matId >= 9u && matId <= 11u) {
             // 发光体自身及紧邻像素直接继承其贴图的纯粹色相（灵魂火把自动泛蓝光，红石泛红光！）
             vec3 chroma = albedo / max(rawLuma, 0.05);
-            warmBlock = mix(warmBlock, chroma * 1.45, 0.75);
+            warmBlock = mix(warmBlock, chroma * 1.55, 0.85);
         }
-        // 叠加全彩屏幕空间 GI 扩散（大半径低分辨率模糊 + 局部邻域增强）
+        // 叠加全彩屏幕空间 GI 扩散（提升彩色光源色相纯度，避免被橙色火把底色稀释）
         vec4 giBleed = texture(GiBleed, texCoord);
         if (giBleed.a > 1e-4) {
             vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-            float giStrength = clamp(giBleed.a * 3.5, 0.0, 1.0) * smoothstep(0.02, 0.25, bl);
-            warmBlock = mix(warmBlock, giHue * 1.65, giStrength * 0.90);
+            giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+            float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
+            warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
         }
         if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.35;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.45));
+            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.45;
+            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.55));
         }
 
         lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);
@@ -1351,6 +1505,13 @@ void main() {
             if (sunVisibility > 0.01) {
                 c += portLightPalette() * sulkanSunSpecular(normal, toEye, 0.14, 0.025) * sunVisibility * skyLight;
             }
+            // 洞穴/室内局部光源水面波光与菲涅尔光泽（让无阳光积水也有明显的波纹反光特征）
+            float wNv = 1.0 - max(dot(normal, toEye), 0.0);
+            float wFresnel = 0.04 + 0.96 * pow(wNv, 4.0);
+            float localGlint = pow(clamp(max(dot(reflect(-toEye, normal), vec3(0.0, 1.0, 0.0)), 0.0) * 0.65 + (1.0 - abs(normal.y - 1.0) * 4.0) * 0.35, 0.0, 1.0), 8.0);
+            float rippleSparkle = smoothstep(0.02, 0.14, length(normal.xz));
+            vec3 waterEnvLight = warmBlock * (blockLight * 0.45) + heldLight * 1.25;
+            c += waterEnvLight * (wFresnel * (0.28 + 0.72 * localGlint) * (0.45 + 0.55 * rippleSparkle));
         } else if (!isPlant) {
             c *= (1.0 - 0.22 * wet);
             float reflectance = mix(0.038, 0.22, matId == 6u ? materialWeight : 0.0);
@@ -1371,14 +1532,16 @@ void main() {
                 c += sulkanSky(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
             }
 
-            // 自发光方块与微光植物
+            // 自发光方块与微光植物：保留边框材质明暗，只将最亮核心推入高 HDR 触发柔和光晕
             float emission = 0.0;
-            if (matId == 9u) emission = smoothstep(0.15, 0.60, max(albedo.r, max(albedo.g, albedo.b)));
+            if (matId == 9u) emission = smoothstep(0.18, 0.70, max(albedo.r, max(albedo.g, albedo.b)));
             if (matId == 10u) emission = smoothstep(0.12, 0.5, albedo.r) * 0.8;
             if (matId == 11u) emission = smoothstep(0.08, 0.4, albedo.r - max(albedo.g, albedo.b)) * 0.9;
             if (emission > 0.0) {
+                float core = pow(emission, 1.8);
                 vec3 emissiveColor = albedo * sqrt(max(albedo, vec3(0.01)));
-                c = mix(c, emissiveColor * 0.95, clamp(emission * EMISSIVE_ACCENTS, 0.0, 0.95));
+                c = mix(c, emissiveColor * 1.15, clamp(core * 0.55 * EMISSIVE_ACCENTS, 0.0, 0.65));
+                c += emissiveColor * (core * 2.2 * EMISSIVE_ACCENTS);
             }
         }
     }
@@ -1434,6 +1597,15 @@ void main() {
                 vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
                 c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
             }
+            // 洞穴/阴影深处轻量级空气深度雾（已关闭，便于对比无体积雾效果）
+            /*
+            float caveFactor = (1.0 - skyAccess) * smoothstep(16.0, 85.0, distance);
+            if (caveFactor > 0.002) {
+                float caveFog = (1.0 - exp(-max(distance - 16.0, 0.0) * 0.009)) * 0.16 * caveFactor;
+                vec3 caveMistColor = vec3(0.010, 0.016, 0.028);
+                c = mix(c, caveMistColor, caveFog);
+            }
+            */
         }
         c = c * (1.0 - cloud.a) + cloud.rgb;
         c += portLightPalette() * light.y * SUN_SHAFTS * 0.8;
@@ -1480,14 +1652,36 @@ void main() {
 layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 color;
 uniform sampler2D Source;
+
+// Karis 加权辅助：抑制单个超亮像素（如高光噪点/火花）在金字塔 Bloom 中引发闪烁
+vec3 karisSample(vec2 uv, float invWeight) {
+    vec3 s = max(texture(Source, uv).rgb, vec3(0.0));
+    float l = max(s.r, max(s.g, s.b));
+    return s * (1.0 / (1.0 + l * invWeight));
+}
+
+float karisWeight(vec3 s) {
+    return 1.0 / (1.0 + dot(s, vec3(0.299, 0.587, 0.114)));
+}
+
 void main() {
-    vec2 px = 0.5 / vec2(textureSize(Source,0));
-    vec3 c = (texture(Source,texCoord+px).rgb + texture(Source,texCoord-px).rgb + texture(Source,texCoord+vec2(px.x,-px.y)).rgb + texture(Source,texCoord+vec2(-px.x,px.y)).rgb)*0.25;
+    vec2 px = 1.0 / vec2(textureSize(Source, 0));
+    vec3 s0 = max(texture(Source, texCoord + vec2(-0.5, -0.5) * px).rgb, vec3(0.0));
+    vec3 s1 = max(texture(Source, texCoord + vec2( 0.5, -0.5) * px).rgb, vec3(0.0));
+    vec3 s2 = max(texture(Source, texCoord + vec2(-0.5,  0.5) * px).rgb, vec3(0.0));
+    vec3 s3 = max(texture(Source, texCoord + vec2( 0.5,  0.5) * px).rgb, vec3(0.0));
+    vec3 s4 = max(texture(Source, texCoord).rgb, vec3(0.0));
+
+    float w0 = karisWeight(s0), w1 = karisWeight(s1);
+    float w2 = karisWeight(s2), w3 = karisWeight(s3);
+    float w4 = karisWeight(s4) * 2.0;
+    vec3 c = (s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3 + s4 * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-5);
+
     float brightness = max(c.r, max(c.g, c.b));
-    // 1. 提高起跳阈值，让普通白天景物（<0.70）绝对不泛白光
-    float contribution = smoothstep(0.70, 1.60, brightness);
+    // 软阈值提取自发光高光，保持白天景物通透不泛白
+    float contribution = smoothstep(0.55, 1.45, brightness);
     vec3 bloomColor = c * contribution;
-    // 2. 核心防核爆机制：Karis / Reinhard 软封顶，把输入给模糊器的最大能量温和限制在 2.5 以内
+    // 防核爆软封顶
     float bloomLuma = max(bloomColor.r, max(bloomColor.g, bloomColor.b));
     bloomColor *= 1.0 / (1.0 + bloomLuma * 0.4);
     color = vec4(bloomColor, 1.0);
@@ -1621,82 +1815,165 @@ uniform sampler2D Exposure;
 #endif
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
 uniform sampler2D Bloom;
-uniform sampler2D Wide;
 #endif
 
-// 优化版感知亮度计算：先做标量点积再开 1 次标量根号，省去每次调用的 2 条 v_sqrt_f32 指令！
-float aaLuma(vec3 c) {
-    return sqrt(clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 16.0));
+// 感知亮度（LDR 空间下直接按 Rec.601 权重计算，FXAA 3.11 标准输入）
+float fxaaLuma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
 }
 
-vec3 antialiasAndSharpen(vec2 uv) {
-    vec3 center = texture(Source, uv).rgb;
+// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（复用中心 Bloom 与曝光，避免边缘搜索重复采样）
+vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
+    vec3 c = max(rawHdr, vec3(0.0));
+#if _SULKAN_ENABLED_BLOOM_STRENGTH
+    c += centerBloom * (1.0 / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)) * 0.5));
+#endif
+    c *= expScale;
+    DoCompTonemap(c);
+    return clamp(c, 0.0, 1.0);
+}
+
+// FXAA 3.11 Quality（Tonemap 后置 LDR 空间 + 12 步长边端点搜索）
+vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
+    vec3 rawM = texture(Source, uv).rgb;
+    vec3 rgbM = toLdrSample(rawM, centerBloom, expScale);
 #if ANTIALIASING == 1
     vec2 pixel = 1.0 / vec2(textureSize(Source, 0));
-    
-    vec3 n = texture(Source, uv + vec2( 0.0, -pixel.y)).rgb;
-    vec3 s = texture(Source, uv + vec2( 0.0,  pixel.y)).rgb;
-    vec3 w = texture(Source, uv + vec2(-pixel.x,  0.0)).rgb;
-    vec3 e = texture(Source, uv + vec2( pixel.x,  0.0)).rgb;
-    
-    float lM = aaLuma(center);
-    float lN = aaLuma(n), lS = aaLuma(s), lW = aaLuma(w), lE = aaLuma(e);
-    float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
-    float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
-    float range = lMax - lMin;
-    
-    float threshold = max(0.03, lMax * 0.10);
-    vec3 crossMean = (n + s + w + e) * 0.25;
-    float edgeFactor = smoothstep(threshold * 0.65, threshold * 1.35, range);
 
-    // 平坦区域微锐化，随边缘强度平滑淡出，彻底消除阈值跳变闪烁
-    float sharpenMask = smoothstep(0.005, 0.015, range) * (1.0 - edgeFactor);
-    vec3 sharpened = max(center + (center - crossMean) * (0.16 * sharpenMask), vec3(0.0));
-    if (edgeFactor <= 0.001) return sharpened;
+    // 1. 十字 4 邻域采样并计算局部对比度
+    float lumaM = fxaaLuma(rgbM);
+    float lumaN = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaS = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, centerBloom, expScale));
+    float lumaE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, centerBloom, expScale));
 
-    float lNW = aaLuma(texture(Source, uv + vec2(-0.5, -0.5) * pixel).rgb);
-    float lNE = aaLuma(texture(Source, uv + vec2( 0.5, -0.5) * pixel).rgb);
-    float lSW = aaLuma(texture(Source, uv + vec2(-0.5,  0.5) * pixel).rgb);
-    float lSE = aaLuma(texture(Source, uv + vec2( 0.5,  0.5) * pixel).rgb);
-    
-    vec2 dir = vec2(
-        -((lNW + lNE) - (lSW + lSE)),
-         ((lNW + lSW) - (lNE + lSE))
-    );
-    float dirReduce = max((lN + lS + lW + lE) * 0.03125, 0.00390625);
-    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-    dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * pixel;
-    
-    vec3 s0 = max(texture(Source, uv + dir * (1.0/3.0 - 0.5)).rgb, vec3(0.0));
-    vec3 s1 = max(texture(Source, uv + dir * (2.0/3.0 - 0.5)).rgb, vec3(0.0));
-    vec3 rgbA = 0.5 * (s0 + s1);
-    
-    vec3 s2 = max(texture(Source, uv + dir * -0.5).rgb, vec3(0.0));
-    vec3 s3 = max(texture(Source, uv + dir *  0.5).rgb, vec3(0.0));
-    vec3 rgbB = rgbA * 0.5 + 0.25 * (s2 + s3);
-    
-    float lB = aaLuma(rgbB);
-    vec3 resolved = (lB < lMin || lB > lMax) ? rgbA : rgbB;
-    
-    float subpix = clamp(abs(((lN + lS + lW + lE) * 0.25) - lM) / max(range, 1e-4), 0.0, 1.0);
-    subpix = subpix * subpix * (3.0 - 2.0 * subpix);
-    vec3 aa = mix(resolved, crossMean, subpix * 0.55);
-    return mix(sharpened, aa, edgeFactor);
+    float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaW, lumaE)));
+    float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaW, lumaE)));
+    float range = rangeMax - rangeMin;
+
+    // 更敏感的暗部/中灰边缘阈值，专治方块轮廓锯齿
+    const float EDGE_THRESHOLD_MIN = 0.0312;
+    const float EDGE_THRESHOLD = 0.0833;
+    if (range < max(EDGE_THRESHOLD_MIN, rangeMax * EDGE_THRESHOLD)) {
+        return rgbM;
+    }
+
+    // 2. 对角 4 邻域采样
+    float lumaNW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaNE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, centerBloom, expScale));
+    float lumaSW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaSE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+
+    // 3. 亚像素抗锯齿权重（克制模糊，保留贴图细节）
+    float lumaNS = lumaN + lumaS;
+    float lumaWE = lumaW + lumaE;
+    float lumaNWC = lumaNW + lumaSW;
+    float lumaNEC = lumaNE + lumaSE;
+    float lumaNWS = lumaNW + lumaNE;
+    float lumaSWS = lumaSW + lumaSE;
+
+    float subpixA = (lumaNS + lumaWE) * 2.0 + (lumaNWS + lumaSWS);
+    float subpixB = clamp(abs(subpixA * (1.0 / 12.0) - lumaM) / max(range, 1e-4), 0.0, 1.0);
+    float subpixC = (-2.0 * subpixB + 3.0) * subpixB * subpixB;
+    const float SUBPIX_QUALITY = 0.50;
+    float subpixOffset = subpixC * subpixC * SUBPIX_QUALITY;
+
+    // 4. 判定边缘方向（水平 vs 垂直）
+    float edgeH = abs(-2.0 * lumaW + lumaNWC) + abs(-2.0 * lumaM + lumaNS) * 2.0 + abs(-2.0 * lumaE + lumaNEC);
+    float edgeV = abs(-2.0 * lumaN + lumaNWS) + abs(-2.0 * lumaM + lumaWE) * 2.0 + abs(-2.0 * lumaS + lumaSWS);
+    bool isHorizontal = (edgeH >= edgeV);
+
+    float luma1 = isHorizontal ? lumaN : lumaW;
+    float luma2 = isHorizontal ? lumaS : lumaE;
+    float gradient1 = luma1 - lumaM;
+    float gradient2 = luma2 - lumaM;
+    bool is1Steepest = abs(gradient1) >= abs(gradient2);
+    float gradientScaled = 0.25 * max(abs(gradient1), abs(gradient2));
+
+    float stepLength = isHorizontal ? pixel.y : pixel.x;
+    float lumaLocalAvg = 0.0;
+    if (is1Steepest) {
+        stepLength = -stepLength;
+        lumaLocalAvg = 0.5 * (luma1 + lumaM);
+    } else {
+        lumaLocalAvg = 0.5 * (luma2 + lumaM);
+    }
+
+    vec2 currentUv = uv;
+    if (isHorizontal) {
+        currentUv.y += stepLength * 0.5;
+    } else {
+        currentUv.x += stepLength * 0.5;
+    }
+
+    // 5. 沿边缘切线双向搜索端点（FXAA 3.11 Quality 步进序列）
+    vec2 offset = isHorizontal ? vec2(pixel.x, 0.0) : vec2(0.0, pixel.y);
+    vec2 uv1 = currentUv - offset;
+    vec2 uv2 = currentUv + offset;
+
+    float lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    float lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    bool reached1 = abs(lumaEnd1) >= gradientScaled;
+    bool reached2 = abs(lumaEnd2) >= gradientScaled;
+    bool reachedBoth = reached1 && reached2;
+
+    if (!reached1) uv1 -= offset;
+    if (!reached2) uv2 += offset;
+
+    if (!reachedBoth) {
+        const float QUALITY[11] = float[11](1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+        for (int i = 0; i < 11; i++) {
+            float q = QUALITY[i];
+            if (!reached1) {
+                lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                reached1 = abs(lumaEnd1) >= gradientScaled;
+            }
+            if (!reached2) {
+                lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                reached2 = abs(lumaEnd2) >= gradientScaled;
+            }
+            if (reached1 && reached2) break;
+            if (!reached1) uv1 -= offset * q;
+            if (!reached2) uv2 += offset * q;
+        }
+    }
+
+    // 6. 计算到最近端点的距离与最终混合偏移
+    float distance1 = isHorizontal ? (uv.x - uv1.x) : (uv.y - uv1.y);
+    float distance2 = isHorizontal ? (uv2.x - uv.x) : (uv2.y - uv.y);
+    bool isDirection1 = distance1 < distance2;
+    float distanceFinal = min(distance1, distance2);
+    float edgeThickness = distance1 + distance2;
+
+    float pixelOffset = -distanceFinal / max(edgeThickness, 1e-6) + 0.5;
+    bool isLumaCenterSmaller = lumaM < lumaLocalAvg;
+    bool correctVariation = ((isDirection1 ? lumaEnd1 : lumaEnd2) < 0.0) != isLumaCenterSmaller;
+    float finalOffset = correctVariation ? pixelOffset : 0.0;
+    finalOffset = max(finalOffset, subpixOffset);
+
+    vec2 finalUv = uv;
+    if (isHorizontal) {
+        finalUv.y += finalOffset * stepLength;
+    } else {
+        finalUv.x += finalOffset * stepLength;
+    }
+
+    return toLdrSample(texture(Source, finalUv).rgb, centerBloom, expScale);
 #else
-    return center;
+    return rgbM;
 #endif
 }
 
 void main() {
-    vec3 c = antialiasAndSharpen(texCoord);
+    vec3 centerBloom = vec3(0.0);
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
-    vec3 bloom = BLOOM_STRENGTH * (texture(Bloom,texCoord).rgb * 0.65 + texture(Wide,texCoord).rgb * 0.35);
-    c += bloom * (1.0 / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)) * 0.5));
+    centerBloom = BLOOM_STRENGTH * texture(Bloom, texCoord).rgb;
 #endif
+    float expScale = 1.0;
 #if AUTO_EXPOSURE == 1
-    c *= texelFetch(Exposure, ivec2(0), 0).r;
+    expScale = texelFetch(Exposure, ivec2(0), 0).r;
 #endif
-    DoCompTonemap(c);
+    vec3 c = fxaa311Quality(texCoord, centerBloom, expScale);
     float luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float day = smoothstep(-0.14, 0.12, SunDirectionAndRainBrightness.y);
     float overworld = 1.0 - step(0.5, abs(WorldTimeWeatherDimension.w));
@@ -2170,12 +2447,46 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
 #else
 	vec2 texel = sulkanShadowTexel(cascade);
-	// 2-Tap 旋转泊松盘（Rotated Poisson）：利用 IGN 抖动打散阶梯状阴影锯齿，采样减少一半且边缘更柔和
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-	vec2 rot = vec2(cos(angle), sin(angle)) * texel * 0.75;
-	float s0 = sulkanShadowBilinearVisibilityFlat(cascade, uv + rot, compareDepth);
-	float s1 = sulkanShadowBilinearVisibilityFlat(cascade, uv - rot, compareDepth);
-	return (s0 + s1) * 0.5;
+	float ca = cos(angle), sa = sin(angle);
+	mat2 rot = mat2(ca, -sa, sa, ca);
+
+	// 1. PCSS 遮挡物深度搜索（4-Tap 旋转泊松盘）
+	const vec2 poisson4[4] = vec2[4](
+		vec2(-0.7071,  0.7071),
+		vec2( 0.7071,  0.7071),
+		vec2( 0.7071, -0.7071),
+		vec2(-0.7071, -0.7071)
+	);
+	float searchRadius = texel.x * 3.0;
+	float blockerSum = 0.0;
+	float blockerCount = 0.0;
+	for (int i = 0; i < 4; i++) {
+		float d = sulkanShadowDepth(cascade, uv + (rot * poisson4[i]) * searchRadius);
+		if (d < compareDepth) {
+			blockerSum += d;
+			blockerCount += 1.0;
+		}
+	}
+	// 无遮挡直接返回受光，省去后续 PCF 采样
+	if (blockerCount < 0.5) {
+		return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+	}
+
+	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
+	float avgBlocker = blockerSum / blockerCount;
+	float depthRange = max(CascadeParams[cascade].w, 1.0);
+	float penumbraWorld = max(compareDepth - avgBlocker, 0.0) * depthRange * 0.06;
+	float texelWorld = max(CascadeParams[cascade].x, 0.0001);
+	float filterTexels = clamp(penumbraWorld / texelWorld, 0.5, 3.0);
+	vec2 pcfRadius = texel * filterTexels;
+
+	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
+	float sum = 0.0;
+	for (int i = 0; i < 4; i++) {
+		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, compareDepth);
+	}
+	return sum * 0.25;
 #endif
 }
 
@@ -2256,7 +2567,16 @@ float sulkanCastShadowVisibility(vec3 position, vec3 normal, bool grassReceiver)
 		float coverage = 1.0 - smoothstep(fadeStart, CascadeParams[last].z, cameraDistance);
 		return mix(1.0, currentVisibility, coverage);
 	}
-	// 移除交界处双级联重复采样，节约一半级联交界区算力并消除远处伪影
+	// 级联交界处平滑过渡（外侧 12% 区域混合下一级联，缓解走动时阴影突然跳变）
+	float cascadeEnd = CascadeParams[current].z;
+	float blendStart = mix(CascadeParams[current].y, cascadeEnd, 0.88);
+	if (cameraDistance > blendStart && current < last) {
+		float nextVisibility = sulkanCascadeSample(current + 1, position, normal, grassReceiver);
+		if (nextVisibility >= 0.0) {
+			float t = smoothstep(blendStart, cascadeEnd, cameraDistance);
+			return mix(currentVisibility, nextVisibility, t);
+		}
+	}
 	return currentVisibility;
 }
 
@@ -2326,8 +2646,12 @@ vec4 sulkan_sampleTerrainAtlasBaseLevel(sampler2D source, vec2 uv, vec2 pixelSiz
 // Shared scene/caster wind ABI. xyz is the camera modulo 4096; w is time.
 layout(std140) uniform SulkanWind { vec4 WindOriginTime; vec4 WindStrength; };
 vec3 sulkanWindOffset(vec3 relative, uint packedMaterial) {
+    // 已禁用全部植物/树叶摇曳，避免低分辨率阴影叠加抖动发糊
+    return vec3(0);
+    /*
     uint material=packedMaterial & 65535u;
-    if(material<2u || material>5u) return vec3(0);
+    // 关闭树叶(material==5)摇曳，保留草/蕨类植物微动，避免低分辨率阴影叠加抖动发糊
+    if(material<2u || material>4u) return vec3(0);
     float weight=float(packedMaterial >> 16u)/65535.0;
     vec3 p=relative+WindOriginTime.xyz;
     float t=WindOriginTime.w;
@@ -2339,6 +2663,7 @@ vec3 sulkanWindOffset(vec3 relative, uint packedMaterial) {
     float amplitude=material==5u?0.055:0.16;
     return vec3(sway,material==5u?flutter*0.22:0.0,sway*0.45+flutter*0.2)
         *amplitude*weight*WindStrength.x;
+    */
 }
 ```
 
@@ -2395,42 +2720,77 @@ layout(std140) uniform u_Globals {
 ## shaders/environment.glsl
 
 ```glsl
-// Sulkan Realistic sky palette, gradient and celestial environment.
+// Sulkan Realistic sky palette, physical Rayleigh+Mie scattering, and celestial environment.
 float sulkanDay() { return smoothstep(-0.14, 0.12, SunDirectionAndRainBrightness.y); }
 vec3 sulkanCameraOffset() {
     vec4 eye=InverseProjection*vec4(0,0,1,0);
     return mat3(InverseView)*(eye.xyz/eye.w);
 }
 vec3 sulkanRay(vec2 uv) { return normalize(mat3(InverseView) * (viewPosition(uv, 0.001) - viewPosition(uv, 0.9))); }
-vec3 sulkanSky(vec3 ray) {
-    float sunY = SunDirectionAndRainBrightness.y;
-    float noon = clamp(sunY, 0.0, 1.0), day = sulkanDay(), rain = WorldTimeWeatherDimension.y;
-    float towardSun = max(dot(ray, SunDirectionAndRainBrightness.xyz), 0.0);
-    vec3 sky = max(SkyColorAndStarBrightness.rgb, vec3(0.265,0.295,0.35) * day);
-    vec3 skySqrt = sqrt(max(sky, vec3(0.001)));
-    vec3 noonUp = pow(skySqrt, vec3(2.4)) * vec3(0.28, 0.56, 1.15) * 0.75; // 深邃通透的瑞利散射蓝
-    vec3 noonMiddle = skySqrt * vec3(0.85, 1.05, 1.35) * 0.72 + noonUp * 0.25; // 清澈的蔚蓝地平线
-    vec3 sunsetUp = sky*vec3(0.72,0.522,0.47)*0.5;
-    vec3 sunsetMiddle = sky*vec3(1.8,1.3,1.2)*0.65;
-    float d1 = 1.0 - noon;
-    float dusk = d1 * d1;
-    vec3 night = 0.9*vec3(0.07,0.14,0.24)*(1.0-0.5*rain);
-    vec3 nightUp = pow(night,vec3(0.9))*0.12;
-    vec3 nightMiddle = sqrt(nightUp)*0.20;
-    vec3 up = mix(nightUp,mix(noonUp,sunsetUp,dusk),day);
-    vec3 middle = mix(nightMiddle,mix(noonMiddle,sunsetMiddle,dusk),day);
-    float horizon = pow(1.0-max(ray.y,0.0),2.3-0.8*pow(towardSun,4.0));
-    vec3 color = mix(up,middle,horizon);
-    float rayY1 = 1.0 - abs(ray.y);
-    float rayY2 = rayY1 * rayY1;
-    float sunset = (rayY2 * rayY2) * dusk * day * (1.0 - rain);
-    color = mix(color, vec3(1.45,0.86,0.5)*(0.48+0.25*towardSun*towardSun),sunset*0.8);
-    float glareDot = max(dot(ray, day>0.5 ? SunDirectionAndRainBrightness.xyz : MoonDirectionAndPhase.xyz),0.0);
-    float glare = 0.075/(1.0-0.925*pow(glareDot,6.0))-0.075;
-    color += mix(vec3(0.08,0.10,0.18),mix(vec3(1.5,0.7,0.3),vec3(1.5,1.2,0.8),noon),day)*glare*0.45*(1.0-rain);
-    vec3 wet = mix(vec3(0.025,0.035,0.055),vec3(0.24,0.28,0.34),day);
-    return max(mix(color,wet,rain*0.8),vec3(0.0));
+
+// Rayleigh + Henyey-Greenstein Mie 物理大气散射（零 LUT 额外开销）
+float sulkanRayleighPhase(float cosTheta) {
+    return 0.05968310366 * (1.0 + cosTheta * cosTheta);
 }
+
+float sulkanMiePhase(float cosTheta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return 0.07957747154 * ((1.0 - g2) / (denom * sqrt(denom)));
+}
+
+vec3 sulkanSky(vec3 ray) {
+    vec3 sunDir = normalize(SunDirectionAndRainBrightness.xyz + vec3(0.0, 1e-6, 0.0));
+    float sunY = sunDir.y;
+    float day = sulkanDay();
+    float rain = WorldTimeWeatherDimension.y;
+    float cosTheta = dot(ray, sunDir);
+    float rayY = max(ray.y, 0.0);
+
+    // 波长相关的瑞利散射系数与米氏气溶胶散射系数（归一化至游戏亮度空间）
+    const vec3 betaR = vec3(0.16, 0.39, 0.96);
+    const vec3 betaM = vec3(0.24, 0.22, 0.20);
+    // 太阳光穿透大气路径的光学厚度与消光色温（正午清澈，日出日落自然泛橙红）
+    float sunAirMass = 1.0 / max(sunY + 0.14 * pow(max(sunY + 0.12, 0.001), -0.45), 0.10);
+    sunAirMass = min(sunAirMass, 11.0);
+    vec3 sunTransmittance = exp(-betaR * (sunAirMass * 0.28) - vec3(0.04, 0.08, 0.02) * (sunAirMass * 0.25));
+
+    // 视线方向大气光学厚度（地平线厚重、天顶通透）
+    float viewAirMass = 1.0 / max(rayY + 0.12, 0.08);
+    float viewDepth = 1.0 - exp(-viewAirMass * 0.26);
+    float zenithFade = smoothstep(-0.08, 0.35, rayY);
+
+    // 瑞利散射（天顶深蓝 + 地平线天青）与米氏前向散射（太阳周围光晕与霞光）
+    float phaseR = sulkanRayleighPhase(cosTheta);
+    float phaseM = sulkanMiePhase(cosTheta, mix(0.80, 0.72, clamp(sunY * 2.0, 0.0, 1.0)));
+
+    vec3 rayleigh = betaR * (phaseR * 4.2 + 0.34) * mix(vec3(0.22, 0.30, 0.55), vec3(1.0), clamp(sunY * 2.5 + 0.25, 0.0, 1.0));
+    vec3 mie = betaM * min(phaseM, 1.8) * 1.15;
+
+    // 合成白昼/黄昏物理天空
+    vec3 daySky = (rayleigh + mie) * sunTransmittance * viewDepth * mix(0.65, 1.35, clamp(sunY * 1.8 + 0.2, 0.0, 1.0));
+    // 日落/日出地平线臭氧层与多重散射暖霞补色
+    float dusk = pow(clamp(1.0 - max(sunY, 0.0), 0.0, 1.0), 2.2) * smoothstep(-0.22, 0.05, sunY);
+    float horizonBand = pow(1.0 - rayY, 3.0);
+    daySky += vec3(1.15, 0.48, 0.20) * (dusk * horizonBand * (0.45 + 0.55 * max(cosTheta, 0.0)) * (1.0 - rain) * 0.85);
+
+    // 轻微融合原版天空色调以兼容不同生物群系（如沙漠/恶地/雪原）
+    vec3 vanillaSky = max(SkyColorAndStarBrightness.rgb, vec3(0.18, 0.24, 0.34) * day);
+    daySky = mix(daySky, daySky * (vanillaSky / max(dot(vanillaSky, vec3(0.333)), 0.08)), 0.18);
+
+    // 夜晚深邃月光瑞利天穹
+    vec3 nightUp = vec3(0.008, 0.016, 0.038) * (1.0 - 0.35 * rain);
+    vec3 nightHorizon = vec3(0.022, 0.036, 0.068) * (1.0 - 0.35 * rain);
+    vec3 nightSky = mix(nightHorizon, nightUp, zenithFade);
+    float moonDot = max(dot(ray, normalize(MoonDirectionAndPhase.xyz + vec3(0.0, 1e-6, 0.0))), 0.0);
+    nightSky += vec3(0.08, 0.12, 0.22) * sulkanMiePhase(moonDot, 0.72) * 0.18 * (1.0 - rain);
+
+    vec3 color = mix(nightSky, daySky, day);
+    // 雨天均匀云层漫射灰度过渡
+    vec3 wet = mix(vec3(0.025, 0.035, 0.055), vec3(0.24, 0.28, 0.34), day);
+    return max(mix(color, wet, rain * 0.80), vec3(0.0));
+}
+
 float sulkanHash(vec3 p) { p=fract(p*0.1031); p+=dot(p,p.yzx+33.33); return fract((p.x+p.y)*p.z); }
 vec3 sulkanCelestials(vec3 ray) {
     float rain=WorldTimeWeatherDimension.y, day=sulkanDay();
@@ -2668,12 +3028,12 @@ uvec2 packGbuffer(vec3 normal, vec2 lightLevel, uint materialId, float visibilit
     return uvec2(surfX, surfY);
 }
 
-// 24-bit depth matching: tolerance of +/-1 bucket (256 ULPs) in monotonic integer space
+// 24-bit depth matching: tolerance of +/-16 buckets in monotonic integer space to prevent edge/far-plane fireflies
 bool surfaceMatches(uvec2 data, float depth) {
     if (data.y == 0u || depth <= 1e-7) return false;
     int a = int(data.y & 0x00FFFFFFu);
     int b = int(floatBitsToUint(depth) >> 8u);
-    return abs(a - b) <= 1;
+    return abs(a - b) <= 16;
 }
 
 vec3 surfaceNormal(uint packedX) {
@@ -2771,7 +3131,7 @@ vec3 depthSurfaceNormal(sampler2D depthTexture, vec2 uv) { return depthSurfaceNo
 // Sulkan Realistic tone mapping and color response.
 // Native adaptation defines helpers locally and fixes reversed smoothstep edges.
 #define TM_WHITE_PATH 1.0
-#define TM_DARK_DESATURATION 0.25
+#define TM_DARK_DESATURATION 0.08
 #define T_VIBRANCE 1.0
 float GetLuminance(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float max0(float x) { return max(0.0, x); }
@@ -3124,6 +3484,56 @@ float sulkanGroundMist(vec3 ray,float distance) {
     opticalDepth+=max(distance-192.0,0.0)*horizon*(0.00010+rain*0.0003);
     float fog=1.0-exp(-opticalDepth*ATMOSPHERE);
     return min(fog,mix(0.30,0.55,rain));
+}
+```
+
+## shaders/bloom-down.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+layout(location=0) in vec2 texCoord;
+layout(location=0) out vec4 color;
+uniform sampler2D Source;
+
+// Dual Kawase 降采样（5 次双线性采样，能量守恒，无振铃）
+void main() {
+    vec2 halfPx = 0.5 / vec2(textureSize(Source, 0));
+    vec3 c = texture(Source, texCoord).rgb * 0.5;
+    c += texture(Source, texCoord + vec2(-halfPx.x, -halfPx.y)).rgb * 0.125;
+    c += texture(Source, texCoord + vec2( halfPx.x, -halfPx.y)).rgb * 0.125;
+    c += texture(Source, texCoord + vec2(-halfPx.x,  halfPx.y)).rgb * 0.125;
+    c += texture(Source, texCoord + vec2( halfPx.x,  halfPx.y)).rgb * 0.125;
+    color = vec4(max(c, vec3(0.0)), 1.0);
+}
+```
+
+## shaders/bloom-up.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+layout(location=0) in vec2 texCoord;
+layout(location=0) out vec4 color;
+uniform sampler2D Low;
+uniform sampler2D High;
+
+// Dual Kawase 升采样 + 金字塔层级混合（8 次双线性采样，平滑指数衰减）
+void main() {
+    vec2 halfPx = 0.5 / vec2(textureSize(Low, 0));
+    vec3 up = texture(Low, texCoord + vec2(-halfPx.x * 2.0, 0.0)).rgb * (1.0 / 12.0);
+    up += texture(Low, texCoord + vec2( halfPx.x * 2.0, 0.0)).rgb * (1.0 / 12.0);
+    up += texture(Low, texCoord + vec2(0.0, -halfPx.y * 2.0)).rgb * (1.0 / 12.0);
+    up += texture(Low, texCoord + vec2(0.0,  halfPx.y * 2.0)).rgb * (1.0 / 12.0);
+    up += texture(Low, texCoord + vec2(-halfPx.x, -halfPx.y)).rgb * (2.0 / 12.0);
+    up += texture(Low, texCoord + vec2( halfPx.x, -halfPx.y)).rgb * (2.0 / 12.0);
+    up += texture(Low, texCoord + vec2(-halfPx.x,  halfPx.y)).rgb * (2.0 / 12.0);
+    up += texture(Low, texCoord + vec2( halfPx.x,  halfPx.y)).rgb * (2.0 / 12.0);
+
+    vec3 high = texture(High, texCoord).rgb;
+    // 归一化混合：保持总能量稳定，避免 6 级叠加导致 BLOOM_STRENGTH 过曝
+    vec3 blended = mix(high, up, 0.65);
+    color = vec4(max(blended, vec3(0.0)), 1.0);
 }
 ```
 

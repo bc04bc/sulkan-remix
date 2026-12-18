@@ -42,12 +42,12 @@ uvec2 packGbuffer(vec3 normal, vec2 lightLevel, uint materialId, float visibilit
     return uvec2(surfX, surfY);
 }
 
-// 24-bit depth matching: tolerance of +/-1 bucket (256 ULPs) in monotonic integer space
+// 24-bit depth matching: tolerance of +/-16 buckets in monotonic integer space to prevent edge/far-plane fireflies
 bool surfaceMatches(uvec2 data, float depth) {
     if (data.y == 0u || depth <= 1e-7) return false;
     int a = int(data.y & 0x00FFFFFFu);
     int b = int(floatBitsToUint(depth) >> 8u);
-    return abs(a - b) <= 1;
+    return abs(a - b) <= 16;
 }
 
 vec3 surfaceNormal(uint packedX) {
