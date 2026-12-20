@@ -163,8 +163,7 @@ vec2 sulkanShadowTexel(int cascade) {
 	return 1.0 / vec2(textureSize(SulkanShadowMap3, 0));
 }
 
-float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
-	vec2 texel = sulkanShadowTexel(cascade);
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, vec2 texel, float receiverDepth) {
 	vec2 size = 1.0 / texel;
 	vec2 footprint = uv * size - 0.5;
 	vec2 base = floor(footprint);
@@ -175,6 +174,10 @@ float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDep
 	float lower = mix(visible.w, visible.z, blend.x);
 	float upper = mix(visible.x, visible.y, blend.x);
 	return mix(lower, upper, blend.y);
+}
+
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, sulkanShadowTexel(cascade), receiverDepth);
 }
 
 float sulkanShadowBilinearVisibility(
@@ -213,11 +216,10 @@ float sulkanShadowPointVisibility(
 	return step(tapCompareDepth, sulkanShadowDepth(cascade, sampleUv));
 }
 
-float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
+float sulkanCloseTerrainVisibility(int cascade, vec2 uv, vec2 texel, float compareDepth) {
 #if SULKAN_SHADOW_FILTER_TIER <= 1
-	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
 #else
-	vec2 texel = sulkanShadowTexel(cascade);
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
 	float ca = cos(angle), sa = sin(angle);
 	mat2 rot = mat2(ca, -sa, sa, ca);
@@ -241,7 +243,7 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	}
 	// 无遮挡直接返回受光，省去后续 PCF 采样
 	if (blockerCount < 0.5) {
-		return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+		return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
 	}
 
 	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
@@ -255,7 +257,7 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
 	float sum = 0.0;
 	for (int i = 0; i < 4; i++) {
-		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, compareDepth);
+		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, texel, compareDepth);
 	}
 	return sum * 0.25;
 #endif
@@ -298,11 +300,11 @@ float sulkanCascadeSample(int cascade, vec3 position, vec3 normal, bool grassRec
 	if (grassReceiver) {
 		float allowance = clamp(texelWorldSize * (0.65 + 0.7 * slope), 0.015, 0.16);
 		float grassDepth = compareDepth - allowance / max(CascadeParams[cascade].w, 1.0);
-		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, grassDepth);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, texel, grassDepth);
 	} else if (cascade > 0) {
-		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, compareDepth);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, texel, compareDepth);
 	} else {
-		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth);
+		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, texel, compareDepth);
 	}
 	return visible;
 }

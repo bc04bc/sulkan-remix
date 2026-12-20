@@ -4,13 +4,6 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 color;
 uniform sampler2D Source;
 
-// Karis 加权辅助：抑制单个超亮像素（如高光噪点/火花）在金字塔 Bloom 中引发闪烁
-vec3 karisSample(vec2 uv, float invWeight) {
-    vec3 s = max(texture(Source, uv).rgb, vec3(0.0));
-    float l = max(s.r, max(s.g, s.b));
-    return s * (1.0 / (1.0 + l * invWeight));
-}
-
 float karisWeight(vec3 s) {
     return 1.0 / (1.0 + dot(s, vec3(0.299, 0.587, 0.114)));
 }

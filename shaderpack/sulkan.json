@@ -441,14 +441,6 @@
       "format": "RGBA16_FLOAT",
       "scale": 0.03125
     },
-    "bloom.l6": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.015625
-    },
-    "bloom.u5": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.03125
-    },
     "bloom.u4": {
       "format": "RGBA16_FLOAT",
       "scale": 0.0625
@@ -460,10 +452,6 @@
     "bloom.u2": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
-    },
-    "bloom.u1": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.5
     },
     "display": {
       "format": "RGBA8_UNORM"
@@ -490,8 +478,8 @@
     "exposure.meter": {
       "format": "RG32_FLOAT",
       "size": [
-        32,
-        18,
+        16,
+        9,
         1
       ]
     },
@@ -504,21 +492,9 @@
       ],
       "history": true
     },
-    "exposure.meter.coarse": {
-      "format": "RG32_FLOAT",
-      "size": [
-        4,
-        3,
-        1
-      ]
-    },
     "gi.seed": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
-    },
-    "gi.bleed": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.125
     },
     "gi.blur": {
       "format": "RGBA16_FLOAT",
@@ -544,8 +520,7 @@
       "reads": {
         "Depth": "$depth",
         "VanillaClouds": "$texture/vanilla-clouds",
-        "Surface": "surface.data",
-        "Scene": "$scene"
+        "Surface": "surface.data"
       },
       "writes": [
         "lighting.half"
@@ -579,23 +554,10 @@
       ]
     },
     {
-      "name": "gi-bleed-down",
-      "fragment": "shaders/gi-blur.fsh",
-      "reads": {
-        "Source": "gi.seed"
-      },
-      "writes": [
-        "gi.bleed"
-      ],
-      "linearReads": [
-        "Source"
-      ]
-    },
-    {
       "name": "gi-bleed-wide",
       "fragment": "shaders/gi-blur.fsh",
       "reads": {
-        "Source": "gi.bleed"
+        "Source": "gi.seed"
       },
       "writes": [
         "gi.blur"
@@ -642,7 +604,9 @@
         ]
       },
       "linearReads": [
-        "GiBleed"
+        "GiBleed",
+        "Lighting",
+        "Clouds"
       ]
     },
     {
@@ -711,38 +675,10 @@
       ]
     },
     {
-      "name": "bloom-down-6",
-      "fragment": "shaders/bloom-down.fsh",
-      "reads": {
-        "Source": "bloom.l5"
-      },
-      "writes": [
-        "bloom.l6"
-      ],
-      "linearReads": [
-        "Source"
-      ]
-    },
-    {
-      "name": "bloom-up-5",
-      "fragment": "shaders/bloom-up.fsh",
-      "reads": {
-        "Low": "bloom.l6",
-        "High": "bloom.l5"
-      },
-      "writes": [
-        "bloom.u5"
-      ],
-      "linearReads": [
-        "Low",
-        "High"
-      ]
-    },
-    {
       "name": "bloom-up-4",
       "fragment": "shaders/bloom-up.fsh",
       "reads": {
-        "Low": "bloom.u5",
+        "Low": "bloom.l5",
         "High": "bloom.l4"
       },
       "writes": [
@@ -784,21 +720,6 @@
       ]
     },
     {
-      "name": "bloom-up-1",
-      "fragment": "shaders/bloom-up.fsh",
-      "reads": {
-        "Low": "bloom.u2",
-        "High": "bloom.l1"
-      },
-      "writes": [
-        "bloom.u1"
-      ],
-      "linearReads": [
-        "Low",
-        "High"
-      ]
-    },
-    {
       "name": "exposure-meter",
       "fragment": "shaders/exposure-meter.fsh",
       "reads": {
@@ -811,20 +732,10 @@
       ]
     },
     {
-      "name": "exposure-reduce",
-      "fragment": "shaders/exposure-reduce.fsh",
-      "reads": {
-        "Meter": "exposure.meter"
-      },
-      "writes": [
-        "exposure.meter.coarse"
-      ]
-    },
-    {
       "name": "exposure-adapt",
       "fragment": "shaders/exposure-adapt.fsh",
       "reads": {
-        "Meter": "exposure.meter.coarse",
+        "Meter": "exposure.meter",
         "Previous": "exposure.adapted@previous"
       },
       "writes": [
@@ -836,7 +747,7 @@
       "fragment": "shaders/final.fsh",
       "reads": {
         "Source": "scene.hdr",
-        "Bloom": "bloom.u1",
+        "Bloom": "bloom.u2",
         "Exposure": "exposure.adapted"
       },
       "writes": [

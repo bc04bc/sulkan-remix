@@ -23,16 +23,21 @@ void main() {
     if(base.x>=depthSize.x || base.y>=depthSize.y) return;
 
     ivec2 selected=base;
-    float nearest=texelFetch(Depth,selected,0).r;
     uvec2 data=texelFetch(Surface,selected,0).rg;
-    bool valid=surfaceReflective(data) && surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    float nearest=0.0;
+    bool valid=false;
+    if(surfaceReflective(data)) {
+        nearest=texelFetch(Depth,selected,0).r;
+        valid=surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    }
     if(!valid) {
         ivec2 offsets[3]=ivec2[3](ivec2(1,0),ivec2(0,1),ivec2(1,1));
         for(int i=0;i<3;i++) {
             ivec2 cand=min(base+offsets[i],depthSize-1);
-            float d=texelFetch(Depth,cand,0).r;
             uvec2 s=texelFetch(Surface,cand,0).rg;
-            if(surfaceReflective(s) && surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
+            if(!surfaceReflective(s)) continue;
+            float d=texelFetch(Depth,cand,0).r;
+            if(surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
                 selected=cand; nearest=d; data=s; valid=true; break;
             }
         }

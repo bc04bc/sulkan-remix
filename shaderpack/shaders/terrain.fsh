@@ -71,20 +71,17 @@ void main() {
         vec2 wave2 = vec2(sin(dot(worldXZ, vec2(-3.8, 2.9)) + t * 1.85), cos(dot(worldXZ, vec2(3.1, -4.1)) - t * 1.65));
         vec2 wave = wave1 * 0.65 + wave2 * 0.35;
         vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0020, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
-        vec2 projScale = vec2(InverseProjection[0][0], InverseProjection[1][1]);
-        vec2 projDepth = vec2(InverseProjection[2][2], InverseProjection[3][2]);
         vec2 projW = vec2(InverseProjection[2][3], InverseProjection[3][3]);
         float sW = gl_FragCoord.z * projW.x + projW.y;
-        vec3 sPos = vec3((screenUv * 2.0 - 1.0) * projScale, gl_FragCoord.z * projDepth.x + projDepth.y) / (abs(sW) < 1e-6 ? 1e-6 : sW);
-        float surfaceDist = length(sPos);
+        float surfaceDist = abs(1.0 / (abs(sW) < 1e-6 ? 1e-6 : sW));
         float backDepth = texture(OpaqueDepth, refractedUv).r;
         float bW = backDepth * projW.x + projW.y;
-        float backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW) < 1e-6 ? 1e-6 : bW)) : surfaceDist;
+        float backDist = backDepth > 1e-7 ? abs(1.0 / (abs(bW) < 1e-6 ? 1e-6 : bW)) : surfaceDist;
         if (backDist < surfaceDist) {
             refractedUv = screenUv;
             backDepth = texture(OpaqueDepth, refractedUv).r;
             float bW2 = backDepth * projW.x + projW.y;
-            backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW2) < 1e-6 ? 1e-6 : bW2)) : surfaceDist;
+            backDist = backDepth > 1e-7 ? abs(1.0 / (abs(bW2) < 1e-6 ? 1e-6 : bW2)) : surfaceDist;
         }
         float thickness = clamp(max(backDist - surfaceDist, 0.0), 0.0, 160.0);
         vec4 bg = texture(Opaque, refractedUv);

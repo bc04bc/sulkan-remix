@@ -495,14 +495,6 @@
       "format": "RGBA16_FLOAT",
       "scale": 0.03125
     },
-    "bloom.l6": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.015625
-    },
-    "bloom.u5": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.03125
-    },
     "bloom.u4": {
       "format": "RGBA16_FLOAT",
       "scale": 0.0625
@@ -514,10 +506,6 @@
     "bloom.u2": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
-    },
-    "bloom.u1": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.5
     },
     "display": {
       "format": "RGBA8_UNORM"
@@ -544,8 +532,8 @@
     "exposure.meter": {
       "format": "RG32_FLOAT",
       "size": [
-        32,
-        18,
+        16,
+        9,
         1
       ]
     },
@@ -558,21 +546,9 @@
       ],
       "history": true
     },
-    "exposure.meter.coarse": {
-      "format": "RG32_FLOAT",
-      "size": [
-        4,
-        3,
-        1
-      ]
-    },
     "gi.seed": {
       "format": "RGBA16_FLOAT",
       "scale": 0.25
-    },
-    "gi.bleed": {
-      "format": "RGBA16_FLOAT",
-      "scale": 0.125
     },
     "gi.blur": {
       "format": "RGBA16_FLOAT",
@@ -598,8 +574,7 @@
       "reads": {
         "Depth": "$depth",
         "VanillaClouds": "$texture/vanilla-clouds",
-        "Surface": "surface.data",
-        "Scene": "$scene"
+        "Surface": "surface.data"
       },
       "writes": [
         "lighting.half"
@@ -633,23 +608,10 @@
       ]
     },
     {
-      "name": "gi-bleed-down",
-      "fragment": "shaders/gi-blur.fsh",
-      "reads": {
-        "Source": "gi.seed"
-      },
-      "writes": [
-        "gi.bleed"
-      ],
-      "linearReads": [
-        "Source"
-      ]
-    },
-    {
       "name": "gi-bleed-wide",
       "fragment": "shaders/gi-blur.fsh",
       "reads": {
-        "Source": "gi.bleed"
+        "Source": "gi.seed"
       },
       "writes": [
         "gi.blur"
@@ -696,7 +658,9 @@
         ]
       },
       "linearReads": [
-        "GiBleed"
+        "GiBleed",
+        "Lighting",
+        "Clouds"
       ]
     },
     {
@@ -765,38 +729,10 @@
       ]
     },
     {
-      "name": "bloom-down-6",
-      "fragment": "shaders/bloom-down.fsh",
-      "reads": {
-        "Source": "bloom.l5"
-      },
-      "writes": [
-        "bloom.l6"
-      ],
-      "linearReads": [
-        "Source"
-      ]
-    },
-    {
-      "name": "bloom-up-5",
-      "fragment": "shaders/bloom-up.fsh",
-      "reads": {
-        "Low": "bloom.l6",
-        "High": "bloom.l5"
-      },
-      "writes": [
-        "bloom.u5"
-      ],
-      "linearReads": [
-        "Low",
-        "High"
-      ]
-    },
-    {
       "name": "bloom-up-4",
       "fragment": "shaders/bloom-up.fsh",
       "reads": {
-        "Low": "bloom.u5",
+        "Low": "bloom.l5",
         "High": "bloom.l4"
       },
       "writes": [
@@ -838,21 +774,6 @@
       ]
     },
     {
-      "name": "bloom-up-1",
-      "fragment": "shaders/bloom-up.fsh",
-      "reads": {
-        "Low": "bloom.u2",
-        "High": "bloom.l1"
-      },
-      "writes": [
-        "bloom.u1"
-      ],
-      "linearReads": [
-        "Low",
-        "High"
-      ]
-    },
-    {
       "name": "exposure-meter",
       "fragment": "shaders/exposure-meter.fsh",
       "reads": {
@@ -865,20 +786,10 @@
       ]
     },
     {
-      "name": "exposure-reduce",
-      "fragment": "shaders/exposure-reduce.fsh",
-      "reads": {
-        "Meter": "exposure.meter"
-      },
-      "writes": [
-        "exposure.meter.coarse"
-      ]
-    },
-    {
       "name": "exposure-adapt",
       "fragment": "shaders/exposure-adapt.fsh",
       "reads": {
-        "Meter": "exposure.meter.coarse",
+        "Meter": "exposure.meter",
         "Previous": "exposure.adapted@previous"
       },
       "writes": [
@@ -890,7 +801,7 @@
       "fragment": "shaders/final.fsh",
       "reads": {
         "Source": "scene.hdr",
-        "Bloom": "bloom.u1",
+        "Bloom": "bloom.u2",
         "Exposure": "exposure.adapted"
       },
       "writes": [
@@ -1043,20 +954,17 @@ void main() {
         vec2 wave2 = vec2(sin(dot(worldXZ, vec2(-3.8, 2.9)) + t * 1.85), cos(dot(worldXZ, vec2(3.1, -4.1)) - t * 1.65));
         vec2 wave = wave1 * 0.65 + wave2 * 0.35;
         vec2 refractedUv = clamp(screenUv + wave * WATER_WAVES * 0.0020, ViewSizeAndInverse.zw, vec2(1.0) - ViewSizeAndInverse.zw);
-        vec2 projScale = vec2(InverseProjection[0][0], InverseProjection[1][1]);
-        vec2 projDepth = vec2(InverseProjection[2][2], InverseProjection[3][2]);
         vec2 projW = vec2(InverseProjection[2][3], InverseProjection[3][3]);
         float sW = gl_FragCoord.z * projW.x + projW.y;
-        vec3 sPos = vec3((screenUv * 2.0 - 1.0) * projScale, gl_FragCoord.z * projDepth.x + projDepth.y) / (abs(sW) < 1e-6 ? 1e-6 : sW);
-        float surfaceDist = length(sPos);
+        float surfaceDist = abs(1.0 / (abs(sW) < 1e-6 ? 1e-6 : sW));
         float backDepth = texture(OpaqueDepth, refractedUv).r;
         float bW = backDepth * projW.x + projW.y;
-        float backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW) < 1e-6 ? 1e-6 : bW)) : surfaceDist;
+        float backDist = backDepth > 1e-7 ? abs(1.0 / (abs(bW) < 1e-6 ? 1e-6 : bW)) : surfaceDist;
         if (backDist < surfaceDist) {
             refractedUv = screenUv;
             backDepth = texture(OpaqueDepth, refractedUv).r;
             float bW2 = backDepth * projW.x + projW.y;
-            backDist = backDepth > 1e-7 ? length(vec3((refractedUv * 2.0 - 1.0) * projScale, backDepth * projDepth.x + projDepth.y) / (abs(bW2) < 1e-6 ? 1e-6 : bW2)) : surfaceDist;
+            backDist = backDepth > 1e-7 ? abs(1.0 / (abs(bW2) < 1e-6 ? 1e-6 : bW2)) : surfaceDist;
         }
         float thickness = clamp(max(backDist - surfaceDist, 0.0), 0.0, 160.0);
         vec4 bg = texture(Opaque, refractedUv);
@@ -1101,7 +1009,6 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 lighting;
 uniform sampler2D Depth;
 uniform usampler2D Surface;
-uniform sampler2D Scene;
 #include "shaders/surface-data.glsl"
 #include "shaders/surface-normal.glsl"
 
@@ -1113,7 +1020,6 @@ void main() {
     vec3 p = viewPosition(centerUv, max(depth, 1e-6));
 
     float ao = 0.0;
-    vec2 coloredBleed = vec2(0.0);
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION
     if (depth > 1e-7) {
         uvec2 sData = texelFetch(Surface, center, 0).rg;
@@ -1150,16 +1056,6 @@ void main() {
             float normalDot = planeDist / max(distance, 0.001);
             float occl = smoothstep(0.05, 0.15, planeDist) * max(normalDot - 0.25, 0.0) * (1.0 / (1.0 + distance * distance * 1.6)) * smoothstep(2.6, 0.20, distance);
             ao += occl * 1.35;
-
-            // 屏幕空间彩色光照扩散：检测发光方块（matId 9..11）并将颜色辐射到周围表面
-            uvec2 tapSurf = texelFetch(Surface, pixel, 0).rg;
-            uint tapMat = surfaceMaterialId(tapSurf);
-            if (tapMat >= 9u && tapMat <= 11u) {
-                vec3 emColor = texelFetch(Scene, pixel, 0).rgb;
-                float distWeight = 1.0 / (1.0 + distance * distance * 0.7);
-                // 提取色度偏差 (R-G, B-G) 并随距离平滑辐射
-                coloredBleed += vec2(emColor.r - emColor.g, emColor.b - emColor.g) * (distWeight * 0.65);
-            }
         }
     }
 #endif
@@ -1194,7 +1090,7 @@ void main() {
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif
-    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, coloredBleed);
+    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, 0.0, 0.0);
 }
 ```
 
@@ -1226,16 +1122,21 @@ void main() {
     if(base.x>=depthSize.x || base.y>=depthSize.y) return;
 
     ivec2 selected=base;
-    float nearest=texelFetch(Depth,selected,0).r;
     uvec2 data=texelFetch(Surface,selected,0).rg;
-    bool valid=surfaceReflective(data) && surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    float nearest=0.0;
+    bool valid=false;
+    if(surfaceReflective(data)) {
+        nearest=texelFetch(Depth,selected,0).r;
+        valid=surfaceMatches(data,nearest) && texelFetch(HandDepth,selected,0).r<=1e-7;
+    }
     if(!valid) {
         ivec2 offsets[3]=ivec2[3](ivec2(1,0),ivec2(0,1),ivec2(1,1));
         for(int i=0;i<3;i++) {
             ivec2 cand=min(base+offsets[i],depthSize-1);
-            float d=texelFetch(Depth,cand,0).r;
             uvec2 s=texelFetch(Surface,cand,0).rg;
-            if(surfaceReflective(s) && surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
+            if(!surfaceReflective(s)) continue;
+            float d=texelFetch(Depth,cand,0).r;
+            if(surfaceMatches(s,d) && texelFetch(HandDepth,cand,0).r<=1e-7) {
                 selected=cand; nearest=d; data=s; valid=true; break;
             }
         }
@@ -1331,38 +1232,58 @@ void main() {
     bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5;
     bool air = CameraPositionHighAndFogType.w < 0.5;
 
-    // Depth-aware upsampling
-    vec2 size = ceil(ViewSizeAndInverse.xy * 0.5), q = texCoord * size - 0.5, f = fract(q);
-    ivec2 origin = ivec2(floor(q));
-    vec4 light = vec4(0.0); vec4 cloud = vec4(0.0); float total = 0.0;
+    // T2: 深度平坦区与天空像素退化为单次硬件双线性上采样，仅在深度突变边缘跑 2x2 双边滤波
+    vec4 light = vec4(1.0, 0.0, 0.0, 0.0);
+    vec4 cloud = vec4(0.0);
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || CLOUD_QUALITY > 0
-    float projZ2 = InverseProjection[2][3];
-    float projZ3 = InverseProjection[3][3];
-    float centerDenom = depth * projZ2 + projZ3;
-    float centerLinZ = depth <= 1e-7 ? 60000.0 : abs(1.0 / (abs(centerDenom) < 1e-6 ? 1e-6 : centerDenom));
-    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
-        ivec2 pixel = clamp(origin + ivec2(x, y), ivec2(0), ivec2(size) - 1);
-        vec2 uv = (vec2(pixel) + 0.5) / size;
-        float d = texture(Depth, uv).r;
-        float sampleDenom = d * projZ2 + projZ3;
-        float sampleLinZ = d <= 1e-7 ? 60000.0 : abs(1.0 / (abs(sampleDenom) < 1e-6 ? 1e-6 : sampleDenom));
-        float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
-        float separation = abs(sampleLinZ - centerLinZ) / max(centerLinZ * 0.02, 0.3);
-        weight *= 1.0 / (1.0 + separation * separation);
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
-        light += texelFetch(Lighting, pixel, 0) * weight;
-#else
-        light += vec4(1.0, 0.0, 0.0, 0.0) * weight;
+    if (sky) {
+#if _SULKAN_ENABLED_SUN_SHAFTS
+        light = vec4(1.0, texture(Lighting, texCoord).y, 0.0, 0.0);
 #endif
 #if CLOUD_QUALITY > 0
-        vec4 sampleCloud = texelFetch(Clouds, pixel, 0);
-        if (texture(CloudDistance, uv).r > distanceToScene) sampleCloud = vec4(0.0);
-        cloud += sampleCloud * weight;
+        cloud = texture(Clouds, texCoord);
 #endif
-        total += weight;
+    } else if (depthGrad < 0.0004) {
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+        light = texture(Lighting, texCoord);
+#endif
+#if CLOUD_QUALITY > 0
+        if (texture(CloudDistance, texCoord).r <= distanceToScene) {
+            cloud = texture(Clouds, texCoord);
+        }
+#endif
+    } else {
+        vec2 size = ceil(ViewSizeAndInverse.xy * 0.5), q = texCoord * size - 0.5, f = fract(q);
+        ivec2 origin = ivec2(floor(q));
+        vec4 lightAcc = vec4(0.0); vec4 cloudAcc = vec4(0.0); float total = 0.0;
+        float projZ2 = InverseProjection[2][3];
+        float projZ3 = InverseProjection[3][3];
+        float centerDenom = depth * projZ2 + projZ3;
+        float centerLinZ = abs(1.0 / (abs(centerDenom) < 1e-6 ? 1e-6 : centerDenom));
+        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+            ivec2 pixel = clamp(origin + ivec2(x, y), ivec2(0), ivec2(size) - 1);
+            vec2 uv = (vec2(pixel) + 0.5) / size;
+            float d = texture(Depth, uv).r;
+            float sampleDenom = d * projZ2 + projZ3;
+            float sampleLinZ = d <= 1e-7 ? 60000.0 : abs(1.0 / (abs(sampleDenom) < 1e-6 ? 1e-6 : sampleDenom));
+            float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+            float separation = abs(sampleLinZ - centerLinZ) / max(centerLinZ * 0.02, 0.3);
+            weight *= 1.0 / (1.0 + separation * separation);
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+            lightAcc += texelFetch(Lighting, pixel, 0) * weight;
+#else
+            lightAcc += vec4(1.0, 0.0, 0.0, 0.0) * weight;
+#endif
+#if CLOUD_QUALITY > 0
+            vec4 sampleCloud = texelFetch(Clouds, pixel, 0);
+            if (texture(CloudDistance, uv).r > distanceToScene) sampleCloud = vec4(0.0);
+            cloudAcc += sampleCloud * weight;
+#endif
+            total += weight;
+        }
+        if (total > 1e-5) { light = lightAcc / total; cloud = cloudAcc / total; }
     }
 #endif
-    if (total > 1e-5) { light /= total; cloud /= total; } else { light = vec4(1.0, 0.0, 0.0, 0.0); cloud = vec4(0.0); }
 
     // =========================================================================
     // 延迟物理光照与材质质感引擎（Deferred Physically Based Lighting & Texturing）
@@ -1463,17 +1384,15 @@ void main() {
             vec3 chroma = albedo / max(rawLuma, 0.05);
             warmBlock = mix(warmBlock, chroma * 1.55, 0.85);
         }
-        // 叠加全彩屏幕空间 GI 扩散（提升彩色光源色相纯度，避免被橙色火把底色稀释）
-        vec4 giBleed = texture(GiBleed, texCoord);
-        if (giBleed.a > 1e-4) {
-            vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-            giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
-            float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
-            warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
-        }
-        if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.45;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.55));
+        // T2+T6: 门控 GI 采样（无方块光区域直接跳过 GiBleed 纹理读取），并移除与 lighting.fsh 重复的 light.ba 溢色
+        if (bl > 0.015) {
+            vec4 giBleed = texture(GiBleed, texCoord);
+            if (giBleed.a > 1e-4) {
+                vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
+                giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+                float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
+                warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
+            }
         }
 
         lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);
@@ -1653,13 +1572,6 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 color;
 uniform sampler2D Source;
 
-// Karis 加权辅助：抑制单个超亮像素（如高光噪点/火花）在金字塔 Bloom 中引发闪烁
-vec3 karisSample(vec2 uv, float invWeight) {
-    vec3 s = max(texture(Source, uv).rgb, vec3(0.0));
-    float l = max(s.r, max(s.g, s.b));
-    return s * (1.0 / (1.0 + l * invWeight));
-}
-
 float karisWeight(vec3 s) {
     return 1.0 / (1.0 + dot(s, vec3(0.299, 0.587, 0.114)));
 }
@@ -1754,7 +1666,7 @@ void main() {
     meter=vec2(0);
     // Fixed stratified samples; no temporal jitter or full-resolution reduction.
     for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
-        vec2 uv=(cell+(vec2(x,y)+0.5)*0.5)/vec2(32,18);
+        vec2 uv=(cell+(vec2(x,y)+0.5)*0.5)/vec2(16,9);
         if(texture(HandDepth,uv).r>1e-7) continue;
         vec3 scene=texture(Source,uv).rgb;
         if(any(isnan(scene)) || any(isinf(scene))) continue;
@@ -1777,7 +1689,7 @@ uniform sampler2D Previous;
 layout(location=0) out float exposure;
 void main() {
     vec2 total=vec2(0);
-    for(int y=0;y<3;y++) for(int x=0;x<4;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
+    for(int y=0;y<9;y++) for(int x=0;x<16;x++) total+=texelFetch(Meter,ivec2(x,y),0).rg;
     float previous=texelFetch(Previous,ivec2(0),0).r;
     bool valid=previous>=0.5 && previous<=8.0 && !isnan(previous) && !isinf(previous);
     if(total.y<=0.0001) { exposure=valid?previous:1.0; return; }
@@ -1817,12 +1729,13 @@ uniform sampler2D Exposure;
 uniform sampler2D Bloom;
 #endif
 
-// 感知亮度（LDR 空间下直接按 Rec.601 权重计算，FXAA 3.11 标准输入）
-float fxaaLuma(vec3 rgb) {
-    return dot(rgb, vec3(0.299, 0.587, 0.114));
+// 快速单调 HDR 感知亮度（用于 FXAA 边缘检测与端点搜索，免除每采样 8x pow 的完整 Tonemap）
+float fxaaHdrLuma(vec3 rawHdr, float expScale) {
+    float l = max(dot(max(rawHdr, vec3(0.0)), vec3(0.299, 0.587, 0.114)) * expScale, 0.0);
+    return sqrt(l / (1.0 + l));
 }
 
-// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（复用中心 Bloom 与曝光，避免边缘搜索重复采样）
+// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（全像素仅在中心与最终结果处最多调用 2 次）
 vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
     vec3 c = max(rawHdr, vec3(0.0));
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
@@ -1833,19 +1746,18 @@ vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
     return clamp(c, 0.0, 1.0);
 }
 
-// FXAA 3.11 Quality（Tonemap 后置 LDR 空间 + 12 步长边端点搜索）
+// FXAA 3.11 Quality（HDR 廉价单调亮度搜索 + Tonemap 后置 LDR 输出，边缘像素 Tonemap 从 ~34x 降至 <= 2x）
 vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     vec3 rawM = texture(Source, uv).rgb;
-    vec3 rgbM = toLdrSample(rawM, centerBloom, expScale);
 #if ANTIALIASING == 1
     vec2 pixel = 1.0 / vec2(textureSize(Source, 0));
 
-    // 1. 十字 4 邻域采样并计算局部对比度
-    float lumaM = fxaaLuma(rgbM);
-    float lumaN = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaS = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, centerBloom, expScale));
-    float lumaW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, centerBloom, expScale));
-    float lumaE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, centerBloom, expScale));
+    // 1. 十字 4 邻域采样并计算局部对比度（纯 HDR 廉价亮度）
+    float lumaM = fxaaHdrLuma(rawM, expScale);
+    float lumaN = fxaaHdrLuma(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, expScale);
+    float lumaS = fxaaHdrLuma(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, expScale);
+    float lumaW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, expScale);
+    float lumaE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, expScale);
 
     float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaW, lumaE)));
     float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaW, lumaE)));
@@ -1855,14 +1767,14 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     const float EDGE_THRESHOLD_MIN = 0.0312;
     const float EDGE_THRESHOLD = 0.0833;
     if (range < max(EDGE_THRESHOLD_MIN, rangeMax * EDGE_THRESHOLD)) {
-        return rgbM;
+        return toLdrSample(rawM, centerBloom, expScale);
     }
 
     // 2. 对角 4 邻域采样
-    float lumaNW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaNE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaSW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, centerBloom, expScale));
-    float lumaSE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaNW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, expScale);
+    float lumaNE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, expScale);
+    float lumaSW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, expScale);
+    float lumaSE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, expScale);
 
     // 3. 亚像素抗锯齿权重（克制模糊，保留贴图细节）
     float lumaNS = lumaN + lumaS;
@@ -1911,8 +1823,8 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     vec2 uv1 = currentUv - offset;
     vec2 uv2 = currentUv + offset;
 
-    float lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
-    float lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    float lumaEnd1 = fxaaHdrLuma(texture(Source, uv1).rgb, expScale) - lumaLocalAvg;
+    float lumaEnd2 = fxaaHdrLuma(texture(Source, uv2).rgb, expScale) - lumaLocalAvg;
     bool reached1 = abs(lumaEnd1) >= gradientScaled;
     bool reached2 = abs(lumaEnd2) >= gradientScaled;
     bool reachedBoth = reached1 && reached2;
@@ -1925,11 +1837,11 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
         for (int i = 0; i < 11; i++) {
             float q = QUALITY[i];
             if (!reached1) {
-                lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                lumaEnd1 = fxaaHdrLuma(texture(Source, uv1).rgb, expScale) - lumaLocalAvg;
                 reached1 = abs(lumaEnd1) >= gradientScaled;
             }
             if (!reached2) {
-                lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                lumaEnd2 = fxaaHdrLuma(texture(Source, uv2).rgb, expScale) - lumaLocalAvg;
                 reached2 = abs(lumaEnd2) >= gradientScaled;
             }
             if (reached1 && reached2) break;
@@ -1960,14 +1872,22 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
 
     return toLdrSample(texture(Source, finalUv).rgb, centerBloom, expScale);
 #else
-    return rgbM;
+    return toLdrSample(rawM, centerBloom, expScale);
 #endif
 }
 
 void main() {
     vec3 centerBloom = vec3(0.0);
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
-    centerBloom = BLOOM_STRENGTH * texture(Bloom, texCoord).rgb;
+    // T4: 将顶层 bloom-up-1 并入 final（对 bloom.u2 做 4-tap 双线性 Tent 滤波，省去 1 个 0.5x Pass 与 Barrier）
+    vec2 bHalfPx = 0.5 / vec2(textureSize(Bloom, 0));
+    vec3 bloomRaw = (
+        texture(Bloom, texCoord + vec2(-bHalfPx.x, -bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2( bHalfPx.x, -bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2(-bHalfPx.x,  bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2( bHalfPx.x,  bHalfPx.y)).rgb
+    ) * 0.25;
+    centerBloom = BLOOM_STRENGTH * bloomRaw;
 #endif
     float expScale = 1.0;
 #if AUTO_EXPOSURE == 1
@@ -2392,8 +2312,7 @@ vec2 sulkanShadowTexel(int cascade) {
 	return 1.0 / vec2(textureSize(SulkanShadowMap3, 0));
 }
 
-float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
-	vec2 texel = sulkanShadowTexel(cascade);
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, vec2 texel, float receiverDepth) {
 	vec2 size = 1.0 / texel;
 	vec2 footprint = uv * size - 0.5;
 	vec2 base = floor(footprint);
@@ -2404,6 +2323,10 @@ float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDep
 	float lower = mix(visible.w, visible.z, blend.x);
 	float upper = mix(visible.x, visible.y, blend.x);
 	return mix(lower, upper, blend.y);
+}
+
+float sulkanShadowBilinearVisibilityFlat(int cascade, vec2 uv, float receiverDepth) {
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, sulkanShadowTexel(cascade), receiverDepth);
 }
 
 float sulkanShadowBilinearVisibility(
@@ -2442,11 +2365,10 @@ float sulkanShadowPointVisibility(
 	return step(tapCompareDepth, sulkanShadowDepth(cascade, sampleUv));
 }
 
-float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
+float sulkanCloseTerrainVisibility(int cascade, vec2 uv, vec2 texel, float compareDepth) {
 #if SULKAN_SHADOW_FILTER_TIER <= 1
-	return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+	return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
 #else
-	vec2 texel = sulkanShadowTexel(cascade);
 	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
 	float ca = cos(angle), sa = sin(angle);
 	mat2 rot = mat2(ca, -sa, sa, ca);
@@ -2470,7 +2392,7 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	}
 	// 无遮挡直接返回受光，省去后续 PCF 采样
 	if (blockerCount < 0.5) {
-		return sulkanShadowBilinearVisibilityFlat(cascade, uv, compareDepth);
+		return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
 	}
 
 	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
@@ -2484,7 +2406,7 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, float compareDepth) {
 	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
 	float sum = 0.0;
 	for (int i = 0; i < 4; i++) {
-		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, compareDepth);
+		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, texel, compareDepth);
 	}
 	return sum * 0.25;
 #endif
@@ -2527,11 +2449,11 @@ float sulkanCascadeSample(int cascade, vec3 position, vec3 normal, bool grassRec
 	if (grassReceiver) {
 		float allowance = clamp(texelWorldSize * (0.65 + 0.7 * slope), 0.015, 0.16);
 		float grassDepth = compareDepth - allowance / max(CascadeParams[cascade].w, 1.0);
-		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, grassDepth);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, texel, grassDepth);
 	} else if (cascade > 0) {
-		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, compareDepth);
+		visible = sulkanShadowBilinearVisibilityFlat(cascade, coord.xy, texel, compareDepth);
 	} else {
-		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, compareDepth);
+		visible = sulkanCloseTerrainVisibility(cascade, coord.xy, texel, compareDepth);
 	}
 	return visible;
 }
@@ -3105,14 +3027,20 @@ float surfaceFresnel(uvec2 data, vec3 normal, vec3 toEye) {
 // Reconstruct normals from the closest depth neighbors, never across a silhouette.
 vec3 depthSurfaceNormal(sampler2D depthTexture, vec2 uv, mat4 inverseProjection) {
     ivec2 size=textureSize(depthTexture,0);
+    vec2 invSize=1.0/vec2(size);
     ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
     ivec2 l=max(c-ivec2(1,0),ivec2(0)), r=min(c+ivec2(1,0),size-1);
     ivec2 d=max(c-ivec2(0,1),ivec2(0)), u=min(c+ivec2(0,1),size-1);
-    vec3 p=viewPosition((vec2(c)+0.5)/vec2(size),texelFetch(depthTexture,c,0).r,inverseProjection);
-    vec3 pl=viewPosition((vec2(l)+0.5)/vec2(size),texelFetch(depthTexture,l,0).r,inverseProjection);
-    vec3 pr=viewPosition((vec2(r)+0.5)/vec2(size),texelFetch(depthTexture,r,0).r,inverseProjection);
-    vec3 pd=viewPosition((vec2(d)+0.5)/vec2(size),texelFetch(depthTexture,d,0).r,inverseProjection);
-    vec3 pu=viewPosition((vec2(u)+0.5)/vec2(size),texelFetch(depthTexture,u,0).r,inverseProjection);
+    vec2 projScale=vec2(inverseProjection[0][0],inverseProjection[1][1]);
+    vec2 projDepth=vec2(inverseProjection[2][2],inverseProjection[3][2]);
+    vec2 projW=vec2(inverseProjection[2][3],inverseProjection[3][3]);
+    float dc=texelFetch(depthTexture,c,0).r, dl=texelFetch(depthTexture,l,0).r, dr=texelFetch(depthTexture,r,0).r;
+    float dd=texelFetch(depthTexture,d,0).r, du=texelFetch(depthTexture,u,0).r;
+    vec3 p =vec3(((vec2(c)+0.5)*invSize*2.0-1.0)*projScale,dc*projDepth.x+projDepth.y)/(abs(dc*projW.x+projW.y)<1e-6?1e-6:dc*projW.x+projW.y);
+    vec3 pl=vec3(((vec2(l)+0.5)*invSize*2.0-1.0)*projScale,dl*projDepth.x+projDepth.y)/(abs(dl*projW.x+projW.y)<1e-6?1e-6:dl*projW.x+projW.y);
+    vec3 pr=vec3(((vec2(r)+0.5)*invSize*2.0-1.0)*projScale,dr*projDepth.x+projDepth.y)/(abs(dr*projW.x+projW.y)<1e-6?1e-6:dr*projW.x+projW.y);
+    vec3 pd=vec3(((vec2(d)+0.5)*invSize*2.0-1.0)*projScale,dd*projDepth.x+projDepth.y)/(abs(dd*projW.x+projW.y)<1e-6?1e-6:dd*projW.x+projW.y);
+    vec3 pu=vec3(((vec2(u)+0.5)*invSize*2.0-1.0)*projScale,du*projDepth.x+projDepth.y)/(abs(du*projW.x+projW.y)<1e-6?1e-6:du*projW.x+projW.y);
     vec3 dx=abs(pl.z-p.z)<abs(pr.z-p.z)?p-pl:pr-p;
     vec3 dy=abs(pd.z-p.z)<abs(pu.z-p.z)?p-pd:pu-p;
     vec3 n=cross(dx,dy);
@@ -3149,24 +3077,21 @@ void DoCompTonemap(inout vec3 color) {
     float colorMax = max(color.r, max(color.g, color.b));
     float initialLuminance = GetLuminance(color);
 
-    vec3 a      = vec3(TM_CONTRAST); // General Contrast
-    vec3 d      = vec3(1.0); // Roll-off control
+    vec3 a      = vec3(TM_CONTRAST); // General Contrast (d = 1.0 => a_d == a)
     vec3 hdrMax = vec3(16.0); // Maximum input brightness
     vec3 midIn  = vec3(0.25); // Input middle gray
     vec3 midOut = vec3(0.25); // Output middle gray
 
-    vec3 a_d = a * d;
     vec3 hdrMaxA = pow(hdrMax, a);
-    vec3 hdrMaxAD = pow(hdrMax, a_d);
-    vec3 midInA = pow(midIn, a);
-    vec3 midInAD = pow(midIn, a_d);
+    vec3 midInA  = pow(midIn, a);
     vec3 HM1 = hdrMaxA * midOut;
-    vec3 HM2 = hdrMaxAD - midInAD;
+    vec3 HM2 = hdrMaxA - midInA;
 
     vec3 b = (-midInA + HM1) / (HM2 * midOut);
-    vec3 c = (hdrMaxAD * midInA - HM1 * midInAD) / (HM2 * midOut);
+    vec3 c = (hdrMaxA * midInA - HM1 * midInA) / (HM2 * midOut);
 
-    vec3 colorOut = pow(color, a) / (pow(color, a_d) * b + c);
+    vec3 colorA = pow(max(color, vec3(0.0)), a);
+    vec3 colorOut = colorA / (colorA * b + c);
 
     LinearToRGB(colorOut);
 

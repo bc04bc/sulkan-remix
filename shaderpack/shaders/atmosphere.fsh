@@ -67,38 +67,58 @@ void main() {
     bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5;
     bool air = CameraPositionHighAndFogType.w < 0.5;
 
-    // Depth-aware upsampling
-    vec2 size = ceil(ViewSizeAndInverse.xy * 0.5), q = texCoord * size - 0.5, f = fract(q);
-    ivec2 origin = ivec2(floor(q));
-    vec4 light = vec4(0.0); vec4 cloud = vec4(0.0); float total = 0.0;
+    // T2: 深度平坦区与天空像素退化为单次硬件双线性上采样，仅在深度突变边缘跑 2x2 双边滤波
+    vec4 light = vec4(1.0, 0.0, 0.0, 0.0);
+    vec4 cloud = vec4(0.0);
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || CLOUD_QUALITY > 0
-    float projZ2 = InverseProjection[2][3];
-    float projZ3 = InverseProjection[3][3];
-    float centerDenom = depth * projZ2 + projZ3;
-    float centerLinZ = depth <= 1e-7 ? 60000.0 : abs(1.0 / (abs(centerDenom) < 1e-6 ? 1e-6 : centerDenom));
-    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
-        ivec2 pixel = clamp(origin + ivec2(x, y), ivec2(0), ivec2(size) - 1);
-        vec2 uv = (vec2(pixel) + 0.5) / size;
-        float d = texture(Depth, uv).r;
-        float sampleDenom = d * projZ2 + projZ3;
-        float sampleLinZ = d <= 1e-7 ? 60000.0 : abs(1.0 / (abs(sampleDenom) < 1e-6 ? 1e-6 : sampleDenom));
-        float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
-        float separation = abs(sampleLinZ - centerLinZ) / max(centerLinZ * 0.02, 0.3);
-        weight *= 1.0 / (1.0 + separation * separation);
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
-        light += texelFetch(Lighting, pixel, 0) * weight;
-#else
-        light += vec4(1.0, 0.0, 0.0, 0.0) * weight;
+    if (sky) {
+#if _SULKAN_ENABLED_SUN_SHAFTS
+        light = vec4(1.0, texture(Lighting, texCoord).y, 0.0, 0.0);
 #endif
 #if CLOUD_QUALITY > 0
-        vec4 sampleCloud = texelFetch(Clouds, pixel, 0);
-        if (texture(CloudDistance, uv).r > distanceToScene) sampleCloud = vec4(0.0);
-        cloud += sampleCloud * weight;
+        cloud = texture(Clouds, texCoord);
 #endif
-        total += weight;
+    } else if (depthGrad < 0.0004) {
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+        light = texture(Lighting, texCoord);
+#endif
+#if CLOUD_QUALITY > 0
+        if (texture(CloudDistance, texCoord).r <= distanceToScene) {
+            cloud = texture(Clouds, texCoord);
+        }
+#endif
+    } else {
+        vec2 size = ceil(ViewSizeAndInverse.xy * 0.5), q = texCoord * size - 0.5, f = fract(q);
+        ivec2 origin = ivec2(floor(q));
+        vec4 lightAcc = vec4(0.0); vec4 cloudAcc = vec4(0.0); float total = 0.0;
+        float projZ2 = InverseProjection[2][3];
+        float projZ3 = InverseProjection[3][3];
+        float centerDenom = depth * projZ2 + projZ3;
+        float centerLinZ = abs(1.0 / (abs(centerDenom) < 1e-6 ? 1e-6 : centerDenom));
+        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+            ivec2 pixel = clamp(origin + ivec2(x, y), ivec2(0), ivec2(size) - 1);
+            vec2 uv = (vec2(pixel) + 0.5) / size;
+            float d = texture(Depth, uv).r;
+            float sampleDenom = d * projZ2 + projZ3;
+            float sampleLinZ = d <= 1e-7 ? 60000.0 : abs(1.0 / (abs(sampleDenom) < 1e-6 ? 1e-6 : sampleDenom));
+            float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+            float separation = abs(sampleLinZ - centerLinZ) / max(centerLinZ * 0.02, 0.3);
+            weight *= 1.0 / (1.0 + separation * separation);
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+            lightAcc += texelFetch(Lighting, pixel, 0) * weight;
+#else
+            lightAcc += vec4(1.0, 0.0, 0.0, 0.0) * weight;
+#endif
+#if CLOUD_QUALITY > 0
+            vec4 sampleCloud = texelFetch(Clouds, pixel, 0);
+            if (texture(CloudDistance, uv).r > distanceToScene) sampleCloud = vec4(0.0);
+            cloudAcc += sampleCloud * weight;
+#endif
+            total += weight;
+        }
+        if (total > 1e-5) { light = lightAcc / total; cloud = cloudAcc / total; }
     }
 #endif
-    if (total > 1e-5) { light /= total; cloud /= total; } else { light = vec4(1.0, 0.0, 0.0, 0.0); cloud = vec4(0.0); }
 
     // =========================================================================
     // 延迟物理光照与材质质感引擎（Deferred Physically Based Lighting & Texturing）
@@ -199,17 +219,15 @@ void main() {
             vec3 chroma = albedo / max(rawLuma, 0.05);
             warmBlock = mix(warmBlock, chroma * 1.55, 0.85);
         }
-        // 叠加全彩屏幕空间 GI 扩散（提升彩色光源色相纯度，避免被橙色火把底色稀释）
-        vec4 giBleed = texture(GiBleed, texCoord);
-        if (giBleed.a > 1e-4) {
-            vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-            giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
-            float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
-            warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
-        }
-        if (abs(light.b) + abs(light.a) > 1e-4) {
-            vec3 bleedOffset = vec3(light.b, -(light.b + light.a) * 0.45, light.a) * 1.45;
-            warmBlock = mix(warmBlock, max(warmBlock + bleedOffset, vec3(0.05)), clamp(bl * 1.2, 0.0, 0.55));
+        // T2+T6: 门控 GI 采样（无方块光区域直接跳过 GiBleed 纹理读取），并移除与 lighting.fsh 重复的 light.ba 溢色
+        if (bl > 0.015) {
+            vec4 giBleed = texture(GiBleed, texCoord);
+            if (giBleed.a > 1e-4) {
+                vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
+                giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+                float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
+                warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
+            }
         }
 
         lighting += warmBlock * (blockLight * microOccl * blockContactShadow * 1.70);

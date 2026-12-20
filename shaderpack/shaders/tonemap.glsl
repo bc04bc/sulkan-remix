@@ -19,24 +19,21 @@ void DoCompTonemap(inout vec3 color) {
     float colorMax = max(color.r, max(color.g, color.b));
     float initialLuminance = GetLuminance(color);
 
-    vec3 a      = vec3(TM_CONTRAST); // General Contrast
-    vec3 d      = vec3(1.0); // Roll-off control
+    vec3 a      = vec3(TM_CONTRAST); // General Contrast (d = 1.0 => a_d == a)
     vec3 hdrMax = vec3(16.0); // Maximum input brightness
     vec3 midIn  = vec3(0.25); // Input middle gray
     vec3 midOut = vec3(0.25); // Output middle gray
 
-    vec3 a_d = a * d;
     vec3 hdrMaxA = pow(hdrMax, a);
-    vec3 hdrMaxAD = pow(hdrMax, a_d);
-    vec3 midInA = pow(midIn, a);
-    vec3 midInAD = pow(midIn, a_d);
+    vec3 midInA  = pow(midIn, a);
     vec3 HM1 = hdrMaxA * midOut;
-    vec3 HM2 = hdrMaxAD - midInAD;
+    vec3 HM2 = hdrMaxA - midInA;
 
     vec3 b = (-midInA + HM1) / (HM2 * midOut);
-    vec3 c = (hdrMaxAD * midInA - HM1 * midInAD) / (HM2 * midOut);
+    vec3 c = (hdrMaxA * midInA - HM1 * midInA) / (HM2 * midOut);
 
-    vec3 colorOut = pow(color, a) / (pow(color, a_d) * b + c);
+    vec3 colorA = pow(max(color, vec3(0.0)), a);
+    vec3 colorOut = colorA / (colorA * b + c);
 
     LinearToRGB(colorOut);
 

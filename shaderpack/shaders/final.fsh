@@ -11,12 +11,13 @@ uniform sampler2D Exposure;
 uniform sampler2D Bloom;
 #endif
 
-// 感知亮度（LDR 空间下直接按 Rec.601 权重计算，FXAA 3.11 标准输入）
-float fxaaLuma(vec3 rgb) {
-    return dot(rgb, vec3(0.299, 0.587, 0.114));
+// 快速单调 HDR 感知亮度（用于 FXAA 边缘检测与端点搜索，免除每采样 8x pow 的完整 Tonemap）
+float fxaaHdrLuma(vec3 rawHdr, float expScale) {
+    float l = max(dot(max(rawHdr, vec3(0.0)), vec3(0.299, 0.587, 0.114)) * expScale, 0.0);
+    return sqrt(l / (1.0 + l));
 }
 
-// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（复用中心 Bloom 与曝光，避免边缘搜索重复采样）
+// 将 HDR 源采样转换为 Tonemap 后的 LDR 颜色（全像素仅在中心与最终结果处最多调用 2 次）
 vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
     vec3 c = max(rawHdr, vec3(0.0));
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
@@ -27,19 +28,18 @@ vec3 toLdrSample(vec3 rawHdr, vec3 centerBloom, float expScale) {
     return clamp(c, 0.0, 1.0);
 }
 
-// FXAA 3.11 Quality（Tonemap 后置 LDR 空间 + 12 步长边端点搜索）
+// FXAA 3.11 Quality（HDR 廉价单调亮度搜索 + Tonemap 后置 LDR 输出，边缘像素 Tonemap 从 ~34x 降至 <= 2x）
 vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     vec3 rawM = texture(Source, uv).rgb;
-    vec3 rgbM = toLdrSample(rawM, centerBloom, expScale);
 #if ANTIALIASING == 1
     vec2 pixel = 1.0 / vec2(textureSize(Source, 0));
 
-    // 1. 十字 4 邻域采样并计算局部对比度
-    float lumaM = fxaaLuma(rgbM);
-    float lumaN = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaS = fxaaLuma(toLdrSample(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, centerBloom, expScale));
-    float lumaW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, centerBloom, expScale));
-    float lumaE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, centerBloom, expScale));
+    // 1. 十字 4 邻域采样并计算局部对比度（纯 HDR 廉价亮度）
+    float lumaM = fxaaHdrLuma(rawM, expScale);
+    float lumaN = fxaaHdrLuma(texture(Source, uv + vec2( 0.0, -pixel.y)).rgb, expScale);
+    float lumaS = fxaaHdrLuma(texture(Source, uv + vec2( 0.0,  pixel.y)).rgb, expScale);
+    float lumaW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x,  0.0)).rgb, expScale);
+    float lumaE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x,  0.0)).rgb, expScale);
 
     float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaW, lumaE)));
     float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaW, lumaE)));
@@ -49,14 +49,14 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     const float EDGE_THRESHOLD_MIN = 0.0312;
     const float EDGE_THRESHOLD = 0.0833;
     if (range < max(EDGE_THRESHOLD_MIN, rangeMax * EDGE_THRESHOLD)) {
-        return rgbM;
+        return toLdrSample(rawM, centerBloom, expScale);
     }
 
     // 2. 对角 4 邻域采样
-    float lumaNW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaNE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, centerBloom, expScale));
-    float lumaSW = fxaaLuma(toLdrSample(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, centerBloom, expScale));
-    float lumaSE = fxaaLuma(toLdrSample(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, centerBloom, expScale));
+    float lumaNW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x, -pixel.y)).rgb, expScale);
+    float lumaNE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x, -pixel.y)).rgb, expScale);
+    float lumaSW = fxaaHdrLuma(texture(Source, uv + vec2(-pixel.x,  pixel.y)).rgb, expScale);
+    float lumaSE = fxaaHdrLuma(texture(Source, uv + vec2( pixel.x,  pixel.y)).rgb, expScale);
 
     // 3. 亚像素抗锯齿权重（克制模糊，保留贴图细节）
     float lumaNS = lumaN + lumaS;
@@ -105,8 +105,8 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
     vec2 uv1 = currentUv - offset;
     vec2 uv2 = currentUv + offset;
 
-    float lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
-    float lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+    float lumaEnd1 = fxaaHdrLuma(texture(Source, uv1).rgb, expScale) - lumaLocalAvg;
+    float lumaEnd2 = fxaaHdrLuma(texture(Source, uv2).rgb, expScale) - lumaLocalAvg;
     bool reached1 = abs(lumaEnd1) >= gradientScaled;
     bool reached2 = abs(lumaEnd2) >= gradientScaled;
     bool reachedBoth = reached1 && reached2;
@@ -119,11 +119,11 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
         for (int i = 0; i < 11; i++) {
             float q = QUALITY[i];
             if (!reached1) {
-                lumaEnd1 = fxaaLuma(toLdrSample(texture(Source, uv1).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                lumaEnd1 = fxaaHdrLuma(texture(Source, uv1).rgb, expScale) - lumaLocalAvg;
                 reached1 = abs(lumaEnd1) >= gradientScaled;
             }
             if (!reached2) {
-                lumaEnd2 = fxaaLuma(toLdrSample(texture(Source, uv2).rgb, centerBloom, expScale)) - lumaLocalAvg;
+                lumaEnd2 = fxaaHdrLuma(texture(Source, uv2).rgb, expScale) - lumaLocalAvg;
                 reached2 = abs(lumaEnd2) >= gradientScaled;
             }
             if (reached1 && reached2) break;
@@ -154,14 +154,22 @@ vec3 fxaa311Quality(vec2 uv, vec3 centerBloom, float expScale) {
 
     return toLdrSample(texture(Source, finalUv).rgb, centerBloom, expScale);
 #else
-    return rgbM;
+    return toLdrSample(rawM, centerBloom, expScale);
 #endif
 }
 
 void main() {
     vec3 centerBloom = vec3(0.0);
 #if _SULKAN_ENABLED_BLOOM_STRENGTH
-    centerBloom = BLOOM_STRENGTH * texture(Bloom, texCoord).rgb;
+    // T4: 将顶层 bloom-up-1 并入 final（对 bloom.u2 做 4-tap 双线性 Tent 滤波，省去 1 个 0.5x Pass 与 Barrier）
+    vec2 bHalfPx = 0.5 / vec2(textureSize(Bloom, 0));
+    vec3 bloomRaw = (
+        texture(Bloom, texCoord + vec2(-bHalfPx.x, -bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2( bHalfPx.x, -bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2(-bHalfPx.x,  bHalfPx.y)).rgb +
+        texture(Bloom, texCoord + vec2( bHalfPx.x,  bHalfPx.y)).rgb
+    ) * 0.25;
+    centerBloom = BLOOM_STRENGTH * bloomRaw;
 #endif
     float expScale = 1.0;
 #if AUTO_EXPOSURE == 1

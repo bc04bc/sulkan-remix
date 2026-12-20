@@ -9,7 +9,7 @@ void main() {
     meter=vec2(0);
     // Fixed stratified samples; no temporal jitter or full-resolution reduction.
     for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
-        vec2 uv=(cell+(vec2(x,y)+0.5)*0.5)/vec2(32,18);
+        vec2 uv=(cell+(vec2(x,y)+0.5)*0.5)/vec2(16,9);
         if(texture(HandDepth,uv).r>1e-7) continue;
         vec3 scene=texture(Source,uv).rgb;
         if(any(isnan(scene)) || any(isinf(scene))) continue;

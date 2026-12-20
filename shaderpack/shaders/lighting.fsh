@@ -8,7 +8,6 @@ layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 lighting;
 uniform sampler2D Depth;
 uniform usampler2D Surface;
-uniform sampler2D Scene;
 #include "shaders/surface-data.glsl"
 #include "shaders/surface-normal.glsl"
 
@@ -20,7 +19,6 @@ void main() {
     vec3 p = viewPosition(centerUv, max(depth, 1e-6));
 
     float ao = 0.0;
-    vec2 coloredBleed = vec2(0.0);
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION
     if (depth > 1e-7) {
         uvec2 sData = texelFetch(Surface, center, 0).rg;
@@ -57,16 +55,6 @@ void main() {
             float normalDot = planeDist / max(distance, 0.001);
             float occl = smoothstep(0.05, 0.15, planeDist) * max(normalDot - 0.25, 0.0) * (1.0 / (1.0 + distance * distance * 1.6)) * smoothstep(2.6, 0.20, distance);
             ao += occl * 1.35;
-
-            // 屏幕空间彩色光照扩散：检测发光方块（matId 9..11）并将颜色辐射到周围表面
-            uvec2 tapSurf = texelFetch(Surface, pixel, 0).rg;
-            uint tapMat = surfaceMaterialId(tapSurf);
-            if (tapMat >= 9u && tapMat <= 11u) {
-                vec3 emColor = texelFetch(Scene, pixel, 0).rgb;
-                float distWeight = 1.0 / (1.0 + distance * distance * 0.7);
-                // 提取色度偏差 (R-G, B-G) 并随距离平滑辐射
-                coloredBleed += vec2(emColor.r - emColor.g, emColor.b - emColor.g) * (distWeight * 0.65);
-            }
         }
     }
 #endif
@@ -101,5 +89,5 @@ void main() {
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif
-    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, coloredBleed);
+    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, 0.0, 0.0);
 }
