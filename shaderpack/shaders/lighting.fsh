@@ -67,11 +67,11 @@ void main() {
         vec3 ray = sulkanRay(texCoord);
         vec3 sun = normalize(SunDirectionAndRainBrightness.xyz);
         float reach = depth > 1e-7 ? min(length(p), 96.0) : 96.0;
-        // Optimized 8-step volume march with spatial dither
-        float stepLength = reach / 8.0;
+        // Optimized 4-step volume march with spatial dither
+        float stepLength = reach / 4.0;
         vec3 origin = sulkanCloudOrigin();
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        for(int i = 0; i < 8; i++) {
+        for(int i = 0; i < 4; i++) {
             float distance = (float(i) + dither) * stepLength;
             vec3 relative = sulkanCameraOffset() + ray * distance;
             vec3 world = origin + relative;

@@ -46,6 +46,7 @@
 - [shaders/exposure-reduce.fsh](#shadersexposurereducefsh)
 - [shaders/gi-blur.fsh](#shadersgiblurfsh)
 - [shaders/gi-seed.fsh](#shadersgiseedfsh)
+- [shaders/sky-lut.fsh](#shadersskylutfsh)
 
 ---
 
@@ -553,9 +554,24 @@
     "gi.blur": {
       "format": "RGBA16_FLOAT",
       "scale": 0.125
+    },
+    "sky.lut": {
+      "format": "RGBA16_FLOAT",
+      "size": [
+        128,
+        64,
+        1
+      ]
     }
   },
   "passes": [
+    {
+      "name": "sky-lut",
+      "fragment": "shaders/sky-lut.fsh",
+      "writes": [
+        "sky.lut"
+      ]
+    },
     {
       "name": "clouds",
       "fragment": "shaders/clouds.fsh",
@@ -633,7 +649,8 @@
         "Lighting": "lighting.half",
         "Surface": "surface.data",
         "WaterReflection": "water.reflection",
-        "GiBleed": "gi.blur"
+        "GiBleed": "gi.blur",
+        "SkyLut": "sky.lut"
       },
       "writes": [
         "scene.hdr"
@@ -647,7 +664,8 @@
         ],
         "Lighting": [
           "AMBIENT_OCCLUSION",
-          "SUN_SHAFTS"
+          "SUN_SHAFTS",
+          "SHADOW_QUALITY"
         ],
         "WaterReflection": [
           [
@@ -660,7 +678,8 @@
       "linearReads": [
         "GiBleed",
         "Lighting",
-        "Clouds"
+        "Clouds",
+        "SkyLut"
       ]
     },
     {
@@ -1068,11 +1087,11 @@ void main() {
         vec3 ray = sulkanRay(texCoord);
         vec3 sun = normalize(SunDirectionAndRainBrightness.xyz);
         float reach = depth > 1e-7 ? min(length(p), 96.0) : 96.0;
-        // Optimized 8-step volume march with spatial dither
-        float stepLength = reach / 8.0;
+        // Optimized 4-step volume march with spatial dither
+        float stepLength = reach / 4.0;
         vec3 origin = sulkanCloudOrigin();
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        for(int i = 0; i < 8; i++) {
+        for(int i = 0; i < 4; i++) {
             float distance = (float(i) + dither) * stepLength;
             vec3 relative = sulkanCameraOffset() + ray * distance;
             vec3 world = origin + relative;
@@ -1205,6 +1224,7 @@ uniform sampler2D GiBleed;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
+uniform sampler2D SkyLut;
 #if CLOUD_QUALITY > 0
 uniform sampler2D Clouds;
 uniform sampler2D CloudDistance;
@@ -1215,6 +1235,11 @@ uniform sampler2D Lighting;
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
 #include "shaders/water-resolve.glsl"
 #endif
+
+vec3 sampleSkyLut(vec3 ray) {
+    float phi = atan(ray.z, ray.x) * 0.15915494309 + 0.5;
+    return texture(SkyLut, vec2(phi, clamp(ray.y, 0.0, 1.0))).rgb;
+}
 
 void main() {
     vec3 c = toLinear(texture(Scene, texCoord).rgb);
@@ -1415,7 +1440,8 @@ void main() {
             vec4 giBleed = texture(GiBleed, texCoord);
             if (giBleed.a > 1e-4) {
                 vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-                giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+                giHue = max(giHue, vec3(0.0));
+                giHue *= sqrt(giHue);
                 float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
                 warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
             }
@@ -1452,7 +1478,8 @@ void main() {
             }
             // 洞穴/室内局部光源水面波光与菲涅尔光泽（让无阳光积水也有明显的波纹反光特征）
             float wNv = 1.0 - max(dot(normal, toEye), 0.0);
-            float wFresnel = 0.04 + 0.96 * pow(wNv, 4.0);
+            float wNv2 = wNv * wNv;
+            float wFresnel = 0.04 + 0.96 * (wNv2 * wNv2);
             float localGlint = pow(clamp(max(dot(reflect(-toEye, normal), vec3(0.0, 1.0, 0.0)), 0.0) * 0.65 + (1.0 - abs(normal.y - 1.0) * 4.0) * 0.35, 0.0, 1.0), 8.0);
             float rippleSparkle = smoothstep(0.02, 0.14, length(normal.xz));
             vec3 waterEnvLight = warmBlock * (blockLight * 0.45) + heldLight * 1.25;
@@ -1474,7 +1501,7 @@ void main() {
                 float nv2 = nv * nv;
                 float fresnel = reflectance + (1.0 - reflectance) * (nv2 * nv2 * nv);
                 vec3 specTint = (matId == 6u) ? mix(vec3(1.0), albedo * 1.2, 0.65) : vec3(1.0);
-                c += sulkanSky(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
+                c += sampleSkyLut(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
             }
 
             // 自发光方块与微光植物：保留边框材质明暗，只将最亮核心推入高 HDR 触发柔和光晕
@@ -1520,7 +1547,7 @@ void main() {
 
     // 大气透视、天空与丁达尔体积光
     if (overworld && air) {
-        if (sky) c = sulkanSky(ray) + sulkanCelestials(ray);
+        if (sky) c = sampleSkyLut(ray) + sulkanCelestials(ray);
         else {
             float distance = min(distanceToScene, 1500.0);
             float skyAccess = smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z);
@@ -1538,7 +1565,7 @@ void main() {
                 float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
                 float ts2 = towardSun * towardSun;
                 float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
-                vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
+                vec3 mistColor = sampleSkyLut(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
                 c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
             }
             // 洞穴/阴影深处轻量级空气深度雾（已关闭，便于对比无体积雾效果）
@@ -2398,37 +2425,14 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, vec2 texel, float compa
 	float ca = cos(angle), sa = sin(angle);
 	mat2 rot = mat2(ca, -sa, sa, ca);
 
-	// 1. PCSS 遮挡物深度搜索（4-Tap 旋转泊松盘）
+	// 简化为固定半径 4-Tap 旋转泊松 PCF（移除 PCSS blocker search，砍半纹理读取并消除分支发散）
 	const vec2 poisson4[4] = vec2[4](
 		vec2(-0.7071,  0.7071),
 		vec2( 0.7071,  0.7071),
 		vec2( 0.7071, -0.7071),
 		vec2(-0.7071, -0.7071)
 	);
-	float searchRadius = texel.x * 3.0;
-	float blockerSum = 0.0;
-	float blockerCount = 0.0;
-	for (int i = 0; i < 4; i++) {
-		float d = sulkanShadowDepth(cascade, uv + (rot * poisson4[i]) * searchRadius);
-		if (d < compareDepth) {
-			blockerSum += d;
-			blockerCount += 1.0;
-		}
-	}
-	// 无遮挡直接返回受光，省去后续 PCF 采样
-	if (blockerCount < 0.5) {
-		return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
-	}
-
-	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
-	float avgBlocker = blockerSum / blockerCount;
-	float depthRange = max(CascadeParams[cascade].w, 1.0);
-	float penumbraWorld = max(compareDepth - avgBlocker, 0.0) * depthRange * 0.06;
-	float texelWorld = max(CascadeParams[cascade].x, 0.0001);
-	float filterTexels = clamp(penumbraWorld / texelWorld, 0.5, 3.0);
-	vec2 pcfRadius = texel * filterTexels;
-
-	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
+	vec2 pcfRadius = texel * 1.15;
 	float sum = 0.0;
 	for (int i = 0; i < 4; i++) {
 		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, texel, compareDepth);
@@ -2845,7 +2849,7 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float facing = clamp((dot(specNormal, lightDir) + 0.12) / 1.12, 0.0, 1.0);
     if (facing <= 0.0) return vec3(0.0);
 
-    // --- 4-Step 屏幕空间手持光动态阴影 (Screen-Space Raymarched Shadow) ---
+    // --- 2-Step 屏幕空间手持光动态阴影（减半全分辨率深度读取） ---
     float shadow = 1.0;
     vec3 viewStart = mat3(View) * (position + specNormal * 0.05);
     vec3 viewEnd   = mat3(View) * lightPos;
@@ -2855,33 +2859,35 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float projZ2 = InverseProjection[2][3];
     float projZ3 = InverseProjection[3][3];
 
-    for (int i = 0; i < 4; i++) {
-        float t = (float(i) + 0.3 + dither * 0.7) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+    for (int i = 0; i < 2; i++) {
+        float t = (float(i) + 0.25 + dither * 0.65) * 0.40;
         vec3 sampleView = mix(viewStart, viewEnd, t);
         vec4 clip = mix(clipStart, clipEnd, t);
         if (clip.w <= 0.05) continue;
         vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
-        if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
+        if (any(lessThan(suv, vec2(0.0))) || any(greaterThanEqual(suv, vec2(1.0)))) continue;
         float d = textureLod(depthTex, suv, 0.0).r;
         if (d <= 1e-7) continue;
         float denom = d * projZ2 + projZ3;
         if (abs(denom) < 1e-6) continue;
-        float sceneZ = -1.0 / denom; // 视图空间负Z
-        float rayZ   = sampleView.z;
-        float depthDiff = sceneZ - rayZ; // 如果 sceneZ > rayZ（更靠近相机 0），说明有方块挡住了火把光！
+        float sceneZ = -1.0 / denom;
+        float depthDiff = sceneZ - sampleView.z;
         if (depthDiff > 0.08 && depthDiff < 1.8) {
-            shadow *= 0.22; // 产生深邃的动态遮挡投影
+            shadow *= 0.18;
         }
     }
 
     float edge = 1.0 - distSq / (radius * radius);
     float attenuation = (edge * edge) / (0.60 + distSq * 0.04);
 
-    // 手持光源在石头/矿石/水面上的动态高光 (Blinn-Phong / GGX 近似)
-    vec3 halfVec = normalize(lightDir + toEye);
-    float nh = max(dot(specNormal, halfVec), 0.0);
-    float specPower = exp2(clamp((1.0 - roughness) * 7.0, 2.0, 7.0));
-    float spec = pow(nh, specPower) * (1.0 - roughness * 0.7) * 0.45;
+    // 粗糙表面（石头/泥土/木头）跳过 exp2 + pow 高光计算
+    float spec = 0.0;
+    if (roughness < 0.72) {
+        vec3 halfVec = normalize(lightDir + toEye);
+        float nh = max(dot(specNormal, halfVec), 0.0);
+        float specPower = exp2(clamp((1.0 - roughness) * 7.0, 2.0, 7.0));
+        spec = pow(nh, specPower) * (1.0 - roughness * 0.7) * 0.45;
+    }
 
     return HeldLightColor.rgb * (HELD_LIGHTING * 1.5 * attenuation * shadow * (facing + spec));
 #else
@@ -3559,6 +3565,24 @@ void main() {
         }
     }
     gi = vec4(sumColor * 0.25, sumWeight * 0.25);
+}
+```
+
+## shaders/sky-lut.fsh
+
+```glsl
+#version 450
+#include "shaders/common.glsl"
+#include "shaders/environment.glsl"
+layout(location=0) in vec2 texCoord;
+layout(location=0) out vec4 skyLut;
+
+void main() {
+    float ry = clamp(texCoord.y, 0.0, 1.0);
+    float rXZ = sqrt(max(1.0 - ry * ry, 0.0));
+    float phi = (texCoord.x - 0.5) * 6.28318530718;
+    vec3 ray = vec3(cos(phi) * rXZ, ry, sin(phi) * rXZ);
+    skyLut = vec4(sulkanSky(ray), 1.0);
 }
 ```
 

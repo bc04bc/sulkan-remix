@@ -224,37 +224,14 @@ float sulkanCloseTerrainVisibility(int cascade, vec2 uv, vec2 texel, float compa
 	float ca = cos(angle), sa = sin(angle);
 	mat2 rot = mat2(ca, -sa, sa, ca);
 
-	// 1. PCSS 遮挡物深度搜索（4-Tap 旋转泊松盘）
+	// 简化为固定半径 4-Tap 旋转泊松 PCF（移除 PCSS blocker search，砍半纹理读取并消除分支发散）
 	const vec2 poisson4[4] = vec2[4](
 		vec2(-0.7071,  0.7071),
 		vec2( 0.7071,  0.7071),
 		vec2( 0.7071, -0.7071),
 		vec2(-0.7071, -0.7071)
 	);
-	float searchRadius = texel.x * 3.0;
-	float blockerSum = 0.0;
-	float blockerCount = 0.0;
-	for (int i = 0; i < 4; i++) {
-		float d = sulkanShadowDepth(cascade, uv + (rot * poisson4[i]) * searchRadius);
-		if (d < compareDepth) {
-			blockerSum += d;
-			blockerCount += 1.0;
-		}
-	}
-	// 无遮挡直接返回受光，省去后续 PCF 采样
-	if (blockerCount < 0.5) {
-		return sulkanShadowBilinearVisibilityFlat(cascade, uv, texel, compareDepth);
-	}
-
-	// 2. 接触硬化半影半径（距遮挡物近则锐利，远则柔和渐变）
-	float avgBlocker = blockerSum / blockerCount;
-	float depthRange = max(CascadeParams[cascade].w, 1.0);
-	float penumbraWorld = max(compareDepth - avgBlocker, 0.0) * depthRange * 0.06;
-	float texelWorld = max(CascadeParams[cascade].x, 0.0001);
-	float filterTexels = clamp(penumbraWorld / texelWorld, 0.5, 3.0);
-	vec2 pcfRadius = texel * filterTexels;
-
-	// 3. 自适应半径 4-Tap 旋转泊松 PCF（保留 hardware textureGather 对齐）
+	vec2 pcfRadius = texel * 1.15;
 	float sum = 0.0;
 	for (int i = 0; i < 4; i++) {
 		sum += sulkanShadowBilinearVisibilityFlat(cascade, uv + (rot * poisson4[i]) * pcfRadius, texel, compareDepth);

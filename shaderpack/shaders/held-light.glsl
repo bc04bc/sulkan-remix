@@ -37,7 +37,7 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float facing = clamp((dot(specNormal, lightDir) + 0.12) / 1.12, 0.0, 1.0);
     if (facing <= 0.0) return vec3(0.0);
 
-    // --- 4-Step 屏幕空间手持光动态阴影 (Screen-Space Raymarched Shadow) ---
+    // --- 2-Step 屏幕空间手持光动态阴影（减半全分辨率深度读取） ---
     float shadow = 1.0;
     vec3 viewStart = mat3(View) * (position + specNormal * 0.05);
     vec3 viewEnd   = mat3(View) * lightPos;
@@ -47,33 +47,35 @@ vec3 sulkanHeldLightAdvanced(vec3 position, vec3 specNormal, vec3 toEye, float r
     float projZ2 = InverseProjection[2][3];
     float projZ3 = InverseProjection[3][3];
 
-    for (int i = 0; i < 4; i++) {
-        float t = (float(i) + 0.3 + dither * 0.7) * 0.20; // 取前 80% 路程分 4 步检测遮挡物
+    for (int i = 0; i < 2; i++) {
+        float t = (float(i) + 0.25 + dither * 0.65) * 0.40;
         vec3 sampleView = mix(viewStart, viewEnd, t);
         vec4 clip = mix(clipStart, clipEnd, t);
         if (clip.w <= 0.05) continue;
         vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
-        if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
+        if (any(lessThan(suv, vec2(0.0))) || any(greaterThanEqual(suv, vec2(1.0)))) continue;
         float d = textureLod(depthTex, suv, 0.0).r;
         if (d <= 1e-7) continue;
         float denom = d * projZ2 + projZ3;
         if (abs(denom) < 1e-6) continue;
-        float sceneZ = -1.0 / denom; // 视图空间负Z
-        float rayZ   = sampleView.z;
-        float depthDiff = sceneZ - rayZ; // 如果 sceneZ > rayZ（更靠近相机 0），说明有方块挡住了火把光！
+        float sceneZ = -1.0 / denom;
+        float depthDiff = sceneZ - sampleView.z;
         if (depthDiff > 0.08 && depthDiff < 1.8) {
-            shadow *= 0.22; // 产生深邃的动态遮挡投影
+            shadow *= 0.18;
         }
     }
 
     float edge = 1.0 - distSq / (radius * radius);
     float attenuation = (edge * edge) / (0.60 + distSq * 0.04);
 
-    // 手持光源在石头/矿石/水面上的动态高光 (Blinn-Phong / GGX 近似)
-    vec3 halfVec = normalize(lightDir + toEye);
-    float nh = max(dot(specNormal, halfVec), 0.0);
-    float specPower = exp2(clamp((1.0 - roughness) * 7.0, 2.0, 7.0));
-    float spec = pow(nh, specPower) * (1.0 - roughness * 0.7) * 0.45;
+    // 粗糙表面（石头/泥土/木头）跳过 exp2 + pow 高光计算
+    float spec = 0.0;
+    if (roughness < 0.72) {
+        vec3 halfVec = normalize(lightDir + toEye);
+        float nh = max(dot(specNormal, halfVec), 0.0);
+        float specPower = exp2(clamp((1.0 - roughness) * 7.0, 2.0, 7.0));
+        spec = pow(nh, specPower) * (1.0 - roughness * 0.7) * 0.45;
+    }
 
     return HeldLightColor.rgb * (HELD_LIGHTING * 1.5 * attenuation * shadow * (facing + spec));
 #else

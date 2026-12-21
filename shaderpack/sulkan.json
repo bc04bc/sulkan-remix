@@ -499,9 +499,24 @@
     "gi.blur": {
       "format": "RGBA16_FLOAT",
       "scale": 0.125
+    },
+    "sky.lut": {
+      "format": "RGBA16_FLOAT",
+      "size": [
+        128,
+        64,
+        1
+      ]
     }
   },
   "passes": [
+    {
+      "name": "sky-lut",
+      "fragment": "shaders/sky-lut.fsh",
+      "writes": [
+        "sky.lut"
+      ]
+    },
     {
       "name": "clouds",
       "fragment": "shaders/clouds.fsh",
@@ -579,7 +594,8 @@
         "Lighting": "lighting.half",
         "Surface": "surface.data",
         "WaterReflection": "water.reflection",
-        "GiBleed": "gi.blur"
+        "GiBleed": "gi.blur",
+        "SkyLut": "sky.lut"
       },
       "writes": [
         "scene.hdr"
@@ -593,7 +609,8 @@
         ],
         "Lighting": [
           "AMBIENT_OCCLUSION",
-          "SUN_SHAFTS"
+          "SUN_SHAFTS",
+          "SHADOW_QUALITY"
         ],
         "WaterReflection": [
           [
@@ -606,7 +623,8 @@
       "linearReads": [
         "GiBleed",
         "Lighting",
-        "Clouds"
+        "Clouds",
+        "SkyLut"
       ]
     },
     {

@@ -16,6 +16,7 @@ uniform sampler2D GiBleed;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
+uniform sampler2D SkyLut;
 #if CLOUD_QUALITY > 0
 uniform sampler2D Clouds;
 uniform sampler2D CloudDistance;
@@ -26,6 +27,11 @@ uniform sampler2D Lighting;
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
 #include "shaders/water-resolve.glsl"
 #endif
+
+vec3 sampleSkyLut(vec3 ray) {
+    float phi = atan(ray.z, ray.x) * 0.15915494309 + 0.5;
+    return texture(SkyLut, vec2(phi, clamp(ray.y, 0.0, 1.0))).rgb;
+}
 
 void main() {
     vec3 c = toLinear(texture(Scene, texCoord).rgb);
@@ -226,7 +232,8 @@ void main() {
             vec4 giBleed = texture(GiBleed, texCoord);
             if (giBleed.a > 1e-4) {
                 vec3 giHue = giBleed.rgb / max(max(giBleed.r, max(giBleed.g, giBleed.b)), 1e-4);
-                giHue = pow(max(giHue, vec3(0.0)), vec3(1.35));
+                giHue = max(giHue, vec3(0.0));
+                giHue *= sqrt(giHue);
                 float giStrength = clamp(giBleed.a * 4.2, 0.0, 1.0) * smoothstep(0.015, 0.20, bl);
                 warmBlock = mix(warmBlock, giHue * 1.85, giStrength * 0.95);
             }
@@ -263,7 +270,8 @@ void main() {
             }
             // 洞穴/室内局部光源水面波光与菲涅尔光泽（让无阳光积水也有明显的波纹反光特征）
             float wNv = 1.0 - max(dot(normal, toEye), 0.0);
-            float wFresnel = 0.04 + 0.96 * pow(wNv, 4.0);
+            float wNv2 = wNv * wNv;
+            float wFresnel = 0.04 + 0.96 * (wNv2 * wNv2);
             float localGlint = pow(clamp(max(dot(reflect(-toEye, normal), vec3(0.0, 1.0, 0.0)), 0.0) * 0.65 + (1.0 - abs(normal.y - 1.0) * 4.0) * 0.35, 0.0, 1.0), 8.0);
             float rippleSparkle = smoothstep(0.02, 0.14, length(normal.xz));
             vec3 waterEnvLight = warmBlock * (blockLight * 0.45) + heldLight * 1.25;
@@ -285,7 +293,7 @@ void main() {
                 float nv2 = nv * nv;
                 float fresnel = reflectance + (1.0 - reflectance) * (nv2 * nv2 * nv);
                 vec3 specTint = (matId == 6u) ? mix(vec3(1.0), albedo * 1.2, 0.65) : vec3(1.0);
-                c += sulkanSky(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
+                c += sampleSkyLut(reflect(-toEye, specNormal)) * specTint * envReflect * fresnel * skyLight * (1.0 - roughness * 0.5);
             }
 
             // 自发光方块与微光植物：保留边框材质明暗，只将最亮核心推入高 HDR 触发柔和光晕
@@ -331,7 +339,7 @@ void main() {
 
     // 大气透视、天空与丁达尔体积光
     if (overworld && air) {
-        if (sky) c = sulkanSky(ray) + sulkanCelestials(ray);
+        if (sky) c = sampleSkyLut(ray) + sulkanCelestials(ray);
         else {
             float distance = min(distanceToScene, 1500.0);
             float skyAccess = smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z);
@@ -349,7 +357,7 @@ void main() {
                 float distanceGrade = DISTANCE_COLOR * sulkanDay() * (1.0 - WorldTimeWeatherDimension.y);
                 float ts2 = towardSun * towardSun;
                 float mie = (ts2 * ts2 * towardSun) * (1.0 - WorldTimeWeatherDimension.y) * sulkanDay();
-                vec3 mistColor = sulkanSky(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
+                vec3 mistColor = sampleSkyLut(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
                 c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
             }
             // 洞穴/阴影深处轻量级空气深度雾（已关闭，便于对比无体积雾效果）
