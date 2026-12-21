@@ -362,7 +362,7 @@
     },
     "SHADOW_DISTANCE": {
       "label": "Shadow distance (blocks)",
-      "default": 96,
+      "default": 192,
       "values": [
         64,
         96,
@@ -555,6 +555,15 @@
       "format": "RGBA16_FLOAT",
       "scale": 0.125
     },
+    "gi.sun.seed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "gi.sun": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125,
+      "history": true
+    },
     "sky.lut": {
       "format": "RGBA16_FLOAT",
       "size": [
@@ -618,23 +627,33 @@
       "fragment": "shaders/gi-seed.fsh",
       "reads": {
         "Scene": "$scene",
-        "Surface": "surface.data"
+        "Surface": "surface.data",
+        "Lighting": "lighting.half"
       },
       "writes": [
-        "gi.seed"
+        "gi.seed",
+        "gi.sun.seed"
+      ],
+      "linearReads": [
+        "Lighting"
       ]
     },
     {
       "name": "gi-bleed-wide",
       "fragment": "shaders/gi-blur.fsh",
       "reads": {
-        "Source": "gi.seed"
+        "Source": "gi.seed",
+        "SunSource": "gi.sun.seed",
+        "SunPrevious": "gi.sun@previous"
       },
       "writes": [
-        "gi.blur"
+        "gi.blur",
+        "gi.sun"
       ],
       "linearReads": [
-        "Source"
+        "Source",
+        "SunSource",
+        "SunPrevious"
       ]
     },
     {
@@ -651,6 +670,7 @@
         "Surface": "surface.data",
         "WaterReflection": "water.reflection",
         "GiBleed": "gi.blur",
+        "GiSun": "gi.sun",
         "SkyLut": "sky.lut"
       },
       "writes": [
@@ -678,6 +698,7 @@
       },
       "linearReads": [
         "GiBleed",
+        "GiSun",
         "Lighting",
         "Clouds",
         "SkyLut"
@@ -1222,6 +1243,7 @@ layout(location=0) out vec4 hdr;
 uniform sampler2D Scene;
 uniform usampler2D Surface;
 uniform sampler2D GiBleed;
+uniform sampler2D GiSun;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
@@ -1413,6 +1435,14 @@ void main() {
             float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
             vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.55) * smoothstep(0.10, 0.90, lightL.y) * 0.30;
+            if (lightL.y > 0.08 && daylight > 0.02) {
+                vec4 sunGi = texture(GiSun, texCoord);
+                if (sunGi.a > 1e-4) {
+                    vec3 bounceCol = sunGi.rgb / sunGi.a;
+                    float bounceWeight = clamp(sunGi.a * 1.4, 0.0, 1.0) * (1.0 - shadow * 0.55) * smoothstep(0.08, 0.75, lightL.y);
+                    giFill = mix(giFill, bounceCol * portLightPalette() * 0.38, bounceWeight * 0.85);
+                }
+            }
             lighting = vec3(0.010, 0.015, 0.028) + skyAmbient * (skyFill * 0.34 + giFill) + skyLight * (direct * 1.55);
         }
 
@@ -3521,15 +3551,42 @@ void main() {
 #include "shaders/common.glsl"
 layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 gi;
+layout(location=1) out vec4 giSun;
 uniform sampler2D Source;
+uniform sampler2D SunSource;
+uniform sampler2D SunPrevious;
 void main() {
-    vec2 d = 3.0 / vec2(textureSize(Source, 0));
+    vec2 invSize = 1.0 / vec2(textureSize(Source, 0));
+    vec2 d1 = invSize * 2.5;
+    vec2 d2 = invSize * 5.5;
+
+    // 9-tap 双环模糊（1/8 分辨率 240x135，总像素仅 3.2 万）
     vec4 c = texture(Source, texCoord) * 0.20;
-    c += texture(Source, texCoord + vec2( d.x,  d.y)) * 0.20;
-    c += texture(Source, texCoord + vec2(-d.x,  d.y)) * 0.20;
-    c += texture(Source, texCoord + vec2( d.x, -d.y)) * 0.20;
-    c += texture(Source, texCoord + vec2(-d.x, -d.y)) * 0.20;
+    c += (texture(Source, texCoord + vec2( d1.x,  d1.y))
+        + texture(Source, texCoord + vec2(-d1.x,  d1.y))
+        + texture(Source, texCoord + vec2( d1.x, -d1.y))
+        + texture(Source, texCoord + vec2(-d1.x, -d1.y))) * 0.12;
+    c += (texture(Source, texCoord + vec2( d2.x,  0.0))
+        + texture(Source, texCoord + vec2(-d2.x,  0.0))
+        + texture(Source, texCoord + vec2( 0.0,  d2.y))
+        + texture(Source, texCoord + vec2( 0.0, -d2.y))) * 0.08;
     gi = c;
+
+    vec2 sd1 = invSize * 3.5;
+    vec2 sd2 = invSize * 8.0;
+    vec4 s = texture(SunSource, texCoord) * 0.20;
+    s += (texture(SunSource, texCoord + vec2( sd1.x,  sd1.y))
+        + texture(SunSource, texCoord + vec2(-sd1.x,  sd1.y))
+        + texture(SunSource, texCoord + vec2( sd1.x, -sd1.y))
+        + texture(SunSource, texCoord + vec2(-sd1.x, -sd1.y))) * 0.12;
+    s += (texture(SunSource, texCoord + vec2( sd2.x,  0.0))
+        + texture(SunSource, texCoord + vec2(-sd2.x,  0.0))
+        + texture(SunSource, texCoord + vec2( 0.0,  sd2.y))
+        + texture(SunSource, texCoord + vec2( 0.0, -sd2.y))) * 0.08;
+
+    vec4 prev = texture(SunPrevious, texCoord);
+    bool valid = !any(isnan(prev)) && !any(isinf(prev)) && prev.a >= 0.0;
+    giSun = valid ? mix(s, prev, 0.78) : s;
 }
 ```
 
@@ -3541,13 +3598,24 @@ void main() {
 #include "shaders/surface-data.glsl"
 layout(location=0) in vec2 texCoord;
 layout(location=0) out vec4 gi;
+layout(location=1) out vec4 giSun;
 uniform sampler2D Scene;
 uniform usampler2D Surface;
+uniform sampler2D Lighting;
 void main() {
     ivec2 size = textureSize(Surface, 0);
     ivec2 base = clamp(ivec2(texCoord * vec2(size)), ivec2(0), size - 2);
     vec3 sumColor = vec3(0.0);
     float sumWeight = 0.0;
+    vec3 sunColor = vec3(0.0);
+    float sunWeight = 0.0;
+    float shadow = texture(Lighting, texCoord).b;
+    float day = smoothstep(-0.14, 0.12, SunDirectionAndRainBrightness.y);
+    float rain = WorldTimeWeatherDimension.y;
+    bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5;
+    float sunScale = (overworld && day > 0.02 && shadow > 0.25) ? (shadow * day * (1.0 - rain * 0.7)) : 0.0;
+    vec3 sunDir = SunDirectionAndRainBrightness.xyz;
+
     for (int y = 0; y < 2; y++) {
         for (int x = 0; x < 2; x++) {
             ivec2 p = base + ivec2(x, y);
@@ -3562,10 +3630,27 @@ void main() {
                 float w = smoothstep(0.18, 0.55, maxC) * (0.25 + 0.75 * sat);
                 sumColor += col * w;
                 sumWeight += w;
+            } else if (sunScale > 0.001 && m != 1u) {
+                vec2 lightL = surfaceLightLevel(s);
+                if (lightL.y > 0.25) {
+                    vec3 n = surfaceNormal(s.x);
+                    float ndl = max(dot(n, sunDir), 0.0);
+                    if (ndl > 0.05) {
+                        vec3 col = toLinear(texelFetch(Scene, p, 0).rgb);
+                        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+                        float skyW = lightL.y * lightL.y;
+                        float w = sunScale * ndl * skyW * smoothstep(0.02, 0.25, luma);
+                        // 轻微提升色度让草地/砂岩/雪地的反弹色更通透
+                        vec3 bounce = mix(vec3(luma), col, 1.25);
+                        sunColor += max(bounce, vec3(0.0)) * w;
+                        sunWeight += w;
+                    }
+                }
             }
         }
     }
     gi = vec4(sumColor * 0.25, sumWeight * 0.25);
+    giSun = vec4(sunColor * 0.25, sunWeight * 0.25);
 }
 ```
 

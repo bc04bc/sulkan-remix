@@ -307,7 +307,7 @@
     },
     "SHADOW_DISTANCE": {
       "label": "Shadow distance (blocks)",
-      "default": 96,
+      "default": 192,
       "values": [
         64,
         96,
@@ -500,6 +500,15 @@
       "format": "RGBA16_FLOAT",
       "scale": 0.125
     },
+    "gi.sun.seed": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.25
+    },
+    "gi.sun": {
+      "format": "RGBA16_FLOAT",
+      "scale": 0.125,
+      "history": true
+    },
     "sky.lut": {
       "format": "RGBA16_FLOAT",
       "size": [
@@ -563,23 +572,33 @@
       "fragment": "shaders/gi-seed.fsh",
       "reads": {
         "Scene": "$scene",
-        "Surface": "surface.data"
+        "Surface": "surface.data",
+        "Lighting": "lighting.half"
       },
       "writes": [
-        "gi.seed"
+        "gi.seed",
+        "gi.sun.seed"
+      ],
+      "linearReads": [
+        "Lighting"
       ]
     },
     {
       "name": "gi-bleed-wide",
       "fragment": "shaders/gi-blur.fsh",
       "reads": {
-        "Source": "gi.seed"
+        "Source": "gi.seed",
+        "SunSource": "gi.sun.seed",
+        "SunPrevious": "gi.sun@previous"
       },
       "writes": [
-        "gi.blur"
+        "gi.blur",
+        "gi.sun"
       ],
       "linearReads": [
-        "Source"
+        "Source",
+        "SunSource",
+        "SunPrevious"
       ]
     },
     {
@@ -596,6 +615,7 @@
         "Surface": "surface.data",
         "WaterReflection": "water.reflection",
         "GiBleed": "gi.blur",
+        "GiSun": "gi.sun",
         "SkyLut": "sky.lut"
       },
       "writes": [
@@ -623,6 +643,7 @@
       },
       "linearReads": [
         "GiBleed",
+        "GiSun",
         "Lighting",
         "Clouds",
         "SkyLut"

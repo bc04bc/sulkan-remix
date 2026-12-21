@@ -13,6 +13,7 @@ layout(location=0) out vec4 hdr;
 uniform sampler2D Scene;
 uniform usampler2D Surface;
 uniform sampler2D GiBleed;
+uniform sampler2D GiSun;
 uniform sampler2D Weather;
 uniform sampler2D Depth;
 uniform sampler2D HandDepth;
@@ -204,6 +205,14 @@ void main() {
             float directFacing = isPlant ? sunFacing : smoothstep(-0.05, 0.95, sunFacing) * sunFacing;
             vec3 direct = portLightPalette() * directFacing * shadow * microOccl * (1.0 - WorldTimeWeatherDimension.y * 0.65);
             vec3 giFill = groundBounce * (1.0 - hemiWeight * 0.55) * smoothstep(0.10, 0.90, lightL.y) * 0.30;
+            if (lightL.y > 0.08 && daylight > 0.02) {
+                vec4 sunGi = texture(GiSun, texCoord);
+                if (sunGi.a > 1e-4) {
+                    vec3 bounceCol = sunGi.rgb / sunGi.a;
+                    float bounceWeight = clamp(sunGi.a * 1.4, 0.0, 1.0) * (1.0 - shadow * 0.55) * smoothstep(0.08, 0.75, lightL.y);
+                    giFill = mix(giFill, bounceCol * portLightPalette() * 0.38, bounceWeight * 0.85);
+                }
+            }
             lighting = vec3(0.010, 0.015, 0.028) + skyAmbient * (skyFill * 0.34 + giFill) + skyLight * (direct * 1.55);
         }
 
