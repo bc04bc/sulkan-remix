@@ -1019,16 +1019,19 @@ void main() {
     float depth = texelFetch(Depth, center, 0).r;
     vec3 p = viewPosition(centerUv, max(depth, 1e-6));
 
+    uvec2 sData = uvec2(0u);
+    bool nativeSurface = false;
+    vec3 wNorm = vec3(0.0, 1.0, 0.0);
+    if (depth > 1e-7) {
+        sData = texelFetch(Surface, center, 0).rg;
+        nativeSurface = surfaceMatches(sData, depth);
+        if (nativeSurface) wNorm = surfaceNormal(sData.x);
+    }
+
     float ao = 0.0;
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION
     if (depth > 1e-7) {
-        uvec2 sData = texelFetch(Surface, center, 0).rg;
-        vec3 n;
-        if (surfaceMatches(sData, depth)) {
-            n = mat3(View) * surfaceNormal(sData.x);
-        } else {
-            n = depthSurfaceNormal(Depth, centerUv);
-        }
+        vec3 n = nativeSurface ? (mat3(View) * wNorm) : depthSurfaceNormal(Depth, centerUv);
         // High-speed Spiral Poisson sampling (ground-truth contact crevices)
         float dither = fract(52.9829189 * fract(dot(centerUv, vec2(0.06711056, 0.00583715))));
         float baseRadius = clamp(1.2 / max(length(p), 0.2) * ViewSizeAndInverse.y * 0.45, 3.0, 10.0);
@@ -1090,7 +1093,28 @@ void main() {
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif
-    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, 0.0, 0.0);
+    float shadow = 1.0;
+#if SHADOW_QUALITY > 0
+    float sunVisibility = 0.0;
+    if (depth > 1e-7 && nativeSurface && abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5) {
+        vec2 lightL = surfaceLightLevel(sData);
+        uint matId = surfaceMaterialId(sData);
+        bool isPlant = (matId >= 2u && matId <= 5u);
+        float daylight = sulkanDay();
+        vec3 sunDirection = daylight > 0.5 ? SunDirectionAndRainBrightness.xyz : MoonDirectionAndPhase.xyz;
+        float sunDot = dot(wNorm, sunDirection);
+        float sunFacing = isPlant ? max(abs(sunDot), 0.35) : max(sunDot, 0.0);
+        shadow = mix(1.0, ShadowParams.z, ShadowParams.x);
+        if ((sunFacing > 0.0 || isPlant) && lightL.y > 1.0/30.0 + 1e-4) {
+            vec3 position = mat3(InverseView) * p;
+            vec3 sNorm = (isPlant && sunDot < 0.0) ? -wNorm : wNorm;
+            shadow = sulkanTerrainShadows(position, sNorm, isPlant, sunVisibility);
+        }
+    }
+#else
+    float sunVisibility = 1.0;
+#endif
+    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, shadow, sunVisibility);
 }
 ```
 
@@ -1185,7 +1209,7 @@ uniform sampler2D HandDepth;
 uniform sampler2D Clouds;
 uniform sampler2D CloudDistance;
 #endif
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || SHADOW_QUALITY > 0
 uniform sampler2D Lighting;
 #endif
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
@@ -1232,19 +1256,23 @@ void main() {
     bool overworld = abs(WorldTimeWeatherDimension.w) < 0.5;
     bool air = CameraPositionHighAndFogType.w < 0.5;
 
-    // T2: 深度平坦区与天空像素退化为单次硬件双线性上采样，仅在深度突变边缘跑 2x2 双边滤波
-    vec4 light = vec4(1.0, 0.0, 0.0, 0.0);
+    // T2+Batch2: 深度平坦区与天空像素退化为单次硬件双线性上采样，仅在深度突变边缘跑 2x2 深度+法线双边滤波
+#if SHADOW_QUALITY > 0
+    vec4 light = vec4(1.0, 0.0, 1.0, 0.0);
+#else
+    vec4 light = vec4(1.0, 0.0, 1.0, 1.0);
+#endif
     vec4 cloud = vec4(0.0);
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || CLOUD_QUALITY > 0
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || SHADOW_QUALITY > 0 || CLOUD_QUALITY > 0
     if (sky) {
 #if _SULKAN_ENABLED_SUN_SHAFTS
-        light = vec4(1.0, texture(Lighting, texCoord).y, 0.0, 0.0);
+        light.y = texture(Lighting, texCoord).y;
 #endif
 #if CLOUD_QUALITY > 0
         cloud = texture(Clouds, texCoord);
 #endif
     } else if (depthGrad < 0.0004) {
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || SHADOW_QUALITY > 0
         light = texture(Lighting, texCoord);
 #endif
 #if CLOUD_QUALITY > 0
@@ -1260,6 +1288,7 @@ void main() {
         float projZ3 = InverseProjection[3][3];
         float centerDenom = depth * projZ2 + projZ3;
         float centerLinZ = abs(1.0 / (abs(centerDenom) < 1e-6 ? 1e-6 : centerDenom));
+        vec3 centerNorm = nativeSurface ? surfaceNormal(surface.x) : vec3(0.0);
         for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
             ivec2 pixel = clamp(origin + ivec2(x, y), ivec2(0), ivec2(size) - 1);
             vec2 uv = (vec2(pixel) + 0.5) / size;
@@ -1269,10 +1298,16 @@ void main() {
             float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
             float separation = abs(sampleLinZ - centerLinZ) / max(centerLinZ * 0.02, 0.3);
             weight *= 1.0 / (1.0 + separation * separation);
-#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS
+            if (nativeSurface) {
+                uvec2 tapSurf = texture(Surface, uv).rg;
+                if (surfaceMatches(tapSurf, d)) {
+                    weight *= 0.25 + 0.75 * max(dot(centerNorm, surfaceNormal(tapSurf.x)), 0.0);
+                }
+            }
+#if _SULKAN_ENABLED_AMBIENT_OCCLUSION || _SULKAN_ENABLED_SUN_SHAFTS || SHADOW_QUALITY > 0
             lightAcc += texelFetch(Lighting, pixel, 0) * weight;
 #else
-            lightAcc += vec4(1.0, 0.0, 0.0, 0.0) * weight;
+            lightAcc += vec4(1.0, 0.0, 1.0, 1.0) * weight;
 #endif
 #if CLOUD_QUALITY > 0
             vec4 sampleCloud = texelFetch(Clouds, pixel, 0);
@@ -1328,20 +1363,11 @@ void main() {
         vec3 skyFill = mix(groundBounce * 0.25, zenithSky, hemiWeight) * axisShade;
         skyFill = mix(skyFill, vec3(dot(skyFill, vec3(0.299, 0.587, 0.114))), WorldTimeWeatherDimension.y * 0.65);
 
-        // 4. 级联阴影采样（利用 G-Buffer 单次执行优势，恢复所有可见像素的高精度投影）
+        // 4. 级联阴影（已迁移至半分辨率 lighting.fsh -> light.ba，全分辨率直接复用）
         float sunDot = dot(normal, sunDirection);
         float sunFacing = isPlant ? max(abs(sunDot), 0.35) : max(sunDot, 0.0);
-        float shadow = 1.0;
-        float sunVisibility = 0.0;
-#if SHADOW_QUALITY > 0
-        shadow = mix(1.0, ShadowParams.z, ShadowParams.x);
-        if ((sunFacing > 0.0 || isPlant) && lightL.y > 1.0/30.0 + 1e-4) {
-            vec3 sNorm = (isPlant && sunDot < 0.0) ? -normal : normal;
-            shadow = sulkanTerrainShadows(position, sNorm, isPlant, sunVisibility);
-        }
-#else
-        sunVisibility = 1.0;
-#endif
+        float shadow = light.b;
+        float sunVisibility = light.a;
 
         vec3 lighting;
         if (isLeaves) {
@@ -1467,7 +1493,7 @@ void main() {
 
 #if WATER_ENABLED == 1 && WATER_REFLECTION_QUALITY > 0 && _SULKAN_ENABLED_WATER_REFLECTION_STRENGTH
     if (nativeSurface && surfaceReflective(surface) && air) {
-        c = toLinear(resolveWaterReflection(texCoord, surface, position, pow(max(c, vec3(0)), vec3(1.0/2.2))));
+        c = toLinear(resolveWaterReflection(texCoord, surface, position, sqrt(max(c, vec3(0.0)))));
     }
 #endif
 
@@ -1494,13 +1520,12 @@ void main() {
 
     // 大气透视、天空与丁达尔体积光
     if (overworld && air) {
-        vec3 skyColor = sulkanSky(ray);
-        if (sky) c = skyColor + sulkanCelestials(ray);
+        if (sky) c = sulkanSky(ray) + sulkanCelestials(ray);
         else {
             float distance = min(distanceToScene, 1500.0);
             float skyAccess = smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z);
             if (nativeSurface) skyAccess = min(skyAccess, smoothstep(0.01, 0.5, surfaceSky(surface)));
-            float fog = sulkanGroundMist(ray, distance) * skyAccess;
+            float fog = skyAccess > 0.002 ? sulkanGroundMist(ray, distance) * skyAccess : 0.0;
             if (nativeSurface) {
                 float gbufFog = 1.0 - surfaceVisibility(surface);
                 fog = max(fog, gbufFog);
@@ -2612,7 +2637,7 @@ layout(std140, binding = SULKAN_GLOBALS_BINDING) uniform u_Globals {
 
 ```glsl
 #include "sulkan/frame.glsl"
-vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+vec3 toLinear(vec3 c) { c = max(c, vec3(0.0)); return c * c; }
 vec3 viewPosition(vec2 uv, float depth, mat4 inverseProjection) {
     vec4 p = inverseProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
     return p.xyz / (abs(p.w) < 1e-6 ? 1e-6 : p.w);
@@ -2693,7 +2718,8 @@ vec3 sulkanSky(vec3 ray) {
     vec3 daySky = (rayleigh + mie) * sunTransmittance * viewDepth * mix(0.65, 1.35, clamp(sunY * 1.8 + 0.2, 0.0, 1.0));
     // 日落/日出地平线臭氧层与多重散射暖霞补色
     float dusk = pow(clamp(1.0 - max(sunY, 0.0), 0.0, 1.0), 2.2) * smoothstep(-0.22, 0.05, sunY);
-    float horizonBand = pow(1.0 - rayY, 3.0);
+    float h = 1.0 - rayY;
+    float horizonBand = h * h * h;
     daySky += vec3(1.15, 0.48, 0.20) * (dusk * horizonBand * (0.45 + 0.55 * max(cosTheta, 0.0)) * (1.0 - rain) * 0.85);
 
     // 轻微融合原版天空色调以兼容不同生物群系（如沙漠/恶地/雪原）
@@ -3392,7 +3418,7 @@ float sulkanGroundMist(vec3 ray,float distance) {
     float dawn=1.0-smoothstep(0.02,0.35,abs(SunDirectionAndRainBrightness.y));
     vec3 origin=vec3(mod(CameraPositionHighAndFogType.x,8192.0),CameraPositionHighAndFogType.y,
         mod(CameraPositionHighAndFogType.z,8192.0))+CameraPositionLowAndFarPlane.xyz;
-    float dither=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+    float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))));
     float reach=min(distance,384.0), stepLength=(reach-12.0)/3.0;
     float opticalDepth=0.0;
     for(int i=0;i<3;i++) {

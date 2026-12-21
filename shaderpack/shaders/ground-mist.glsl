@@ -17,7 +17,7 @@ float sulkanGroundMist(vec3 ray,float distance) {
     float dawn=1.0-smoothstep(0.02,0.35,abs(SunDirectionAndRainBrightness.y));
     vec3 origin=vec3(mod(CameraPositionHighAndFogType.x,8192.0),CameraPositionHighAndFogType.y,
         mod(CameraPositionHighAndFogType.z,8192.0))+CameraPositionLowAndFarPlane.xyz;
-    float dither=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+    float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))));
     float reach=min(distance,384.0), stepLength=(reach-12.0)/3.0;
     float opticalDepth=0.0;
     for(int i=0;i<3;i++) {

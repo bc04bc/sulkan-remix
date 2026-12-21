@@ -1,5 +1,5 @@
 #include "sulkan/frame.glsl"
-vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+vec3 toLinear(vec3 c) { c = max(c, vec3(0.0)); return c * c; }
 vec3 viewPosition(vec2 uv, float depth, mat4 inverseProjection) {
     vec4 p = inverseProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
     return p.xyz / (abs(p.w) < 1e-6 ? 1e-6 : p.w);

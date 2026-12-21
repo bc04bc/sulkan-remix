@@ -49,7 +49,8 @@ vec3 sulkanSky(vec3 ray) {
     vec3 daySky = (rayleigh + mie) * sunTransmittance * viewDepth * mix(0.65, 1.35, clamp(sunY * 1.8 + 0.2, 0.0, 1.0));
     // 日落/日出地平线臭氧层与多重散射暖霞补色
     float dusk = pow(clamp(1.0 - max(sunY, 0.0), 0.0, 1.0), 2.2) * smoothstep(-0.22, 0.05, sunY);
-    float horizonBand = pow(1.0 - rayY, 3.0);
+    float h = 1.0 - rayY;
+    float horizonBand = h * h * h;
     daySky += vec3(1.15, 0.48, 0.20) * (dusk * horizonBand * (0.45 + 0.55 * max(cosTheta, 0.0)) * (1.0 - rain) * 0.85);
 
     // 轻微融合原版天空色调以兼容不同生物群系（如沙漠/恶地/雪原）

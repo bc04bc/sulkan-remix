@@ -18,16 +18,19 @@ void main() {
     float depth = texelFetch(Depth, center, 0).r;
     vec3 p = viewPosition(centerUv, max(depth, 1e-6));
 
+    uvec2 sData = uvec2(0u);
+    bool nativeSurface = false;
+    vec3 wNorm = vec3(0.0, 1.0, 0.0);
+    if (depth > 1e-7) {
+        sData = texelFetch(Surface, center, 0).rg;
+        nativeSurface = surfaceMatches(sData, depth);
+        if (nativeSurface) wNorm = surfaceNormal(sData.x);
+    }
+
     float ao = 0.0;
 #if _SULKAN_ENABLED_AMBIENT_OCCLUSION
     if (depth > 1e-7) {
-        uvec2 sData = texelFetch(Surface, center, 0).rg;
-        vec3 n;
-        if (surfaceMatches(sData, depth)) {
-            n = mat3(View) * surfaceNormal(sData.x);
-        } else {
-            n = depthSurfaceNormal(Depth, centerUv);
-        }
+        vec3 n = nativeSurface ? (mat3(View) * wNorm) : depthSurfaceNormal(Depth, centerUv);
         // High-speed Spiral Poisson sampling (ground-truth contact crevices)
         float dither = fract(52.9829189 * fract(dot(centerUv, vec2(0.06711056, 0.00583715))));
         float baseRadius = clamp(1.2 / max(length(p), 0.2) * ViewSizeAndInverse.y * 0.45, 3.0, 10.0);
@@ -89,5 +92,26 @@ void main() {
         shafts *= smoothstep(0.05, 0.65, CloudOffsetAndGameTime.z) * forward * (1.0 - WorldTimeWeatherDimension.y) * smoothstep(0.02, 0.15, sun.y);
     }
 #endif
-    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, 0.0, 0.0);
+    float shadow = 1.0;
+#if SHADOW_QUALITY > 0
+    float sunVisibility = 0.0;
+    if (depth > 1e-7 && nativeSurface && abs(WorldTimeWeatherDimension.w) < 0.5 && CameraPositionHighAndFogType.w < 0.5) {
+        vec2 lightL = surfaceLightLevel(sData);
+        uint matId = surfaceMaterialId(sData);
+        bool isPlant = (matId >= 2u && matId <= 5u);
+        float daylight = sulkanDay();
+        vec3 sunDirection = daylight > 0.5 ? SunDirectionAndRainBrightness.xyz : MoonDirectionAndPhase.xyz;
+        float sunDot = dot(wNorm, sunDirection);
+        float sunFacing = isPlant ? max(abs(sunDot), 0.35) : max(sunDot, 0.0);
+        shadow = mix(1.0, ShadowParams.z, ShadowParams.x);
+        if ((sunFacing > 0.0 || isPlant) && lightL.y > 1.0/30.0 + 1e-4) {
+            vec3 position = mat3(InverseView) * p;
+            vec3 sNorm = (isPlant && sunDot < 0.0) ? -wNorm : wNorm;
+            shadow = sulkanTerrainShadows(position, sNorm, isPlant, sunVisibility);
+        }
+    }
+#else
+    float sunVisibility = 1.0;
+#endif
+    lighting = vec4(clamp(1.0 - ao * 0.30 * AMBIENT_OCCLUSION, 0.30, 1.0), shafts, shadow, sunVisibility);
 }
