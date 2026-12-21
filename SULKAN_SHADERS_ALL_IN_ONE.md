@@ -373,7 +373,7 @@
     },
     "CLOUD_QUALITY": {
       "label": "Cloud quality",
-      "default": 0,
+      "default": 1,
       "values": [
         0,
         1,
@@ -412,7 +412,7 @@
     },
     "SUN_SHAFTS": {
       "label": "Sun shafts",
-      "default": 0,
+      "default": 1,
       "values": [
         0,
         0.5,
@@ -1599,15 +1599,13 @@ void main() {
                 vec3 mistColor = sampleSkyLut(normalize(vec3(ray.x, 0.25, ray.z))) * 0.70 + portLightPalette() * mie * 0.35;
                 c = mix(c, mistColor * mix(vec3(1.0), distanceTint, distanceGrade * 0.5), fog);
             }
-            // 洞穴/阴影深处轻量级空气深度雾（已关闭，便于对比无体积雾效果）
-            /*
+            // 洞穴/阴影深处轻量级空气深度雾
             float caveFactor = (1.0 - skyAccess) * smoothstep(16.0, 85.0, distance);
             if (caveFactor > 0.002) {
                 float caveFog = (1.0 - exp(-max(distance - 16.0, 0.0) * 0.009)) * 0.16 * caveFactor;
                 vec3 caveMistColor = vec3(0.010, 0.016, 0.028);
                 c = mix(c, caveMistColor, caveFog);
             }
-            */
         }
         c = c * (1.0 - cloud.a) + cloud.rgb;
         c += portLightPalette() * light.y * SUN_SHAFTS * 0.8;
