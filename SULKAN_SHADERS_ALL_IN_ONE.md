@@ -568,6 +568,7 @@
     {
       "name": "sky-lut",
       "fragment": "shaders/sky-lut.fsh",
+      "reads": {},
       "writes": [
         "sky.lut"
       ]
